@@ -44,6 +44,7 @@ jobs:
       DB_URL: jdbc:mysql://127.0.0.1:3306/yasongmuseum_ci?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul
       DB_USERNAME: ci
       DB_PASSWORD: ci-test-only
+      BOOTSTRAP_INTEGRATION_TESTS: 'true'
       NAVER_MAP_CLIENT_ID: ${{ vars.NAVER_MAP_CLIENT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,6 +70,10 @@ jobs:
           echo "JWT_SECRET=$key" >> "$GITHUB_ENV"
       - name: Build frontend and verify backend
         run: ./scripts/build.sh
+      - name: Verify administrator initialization command
+        env:
+          BOOTSTRAP_CLI_TESTS: 'true'
+        run: python3 -m unittest discover -s tests -p test_admin_bootstrap_cli.py -v
       - name: Smoke test the packaged application
         run: |
           java -jar backend/target/yasong-art-gallery.jar --server.port=18080 > "$RUNNER_TEMP/app.log" 2>&1 &

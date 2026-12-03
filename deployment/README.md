@@ -18,6 +18,7 @@ GitHub Actions에서 프런트와 백엔드를 빌드하고, Ubuntu 서버에 JA
 | [deploy.sh](deploy.sh) | 릴리스 보관, JAR 교체·서비스 재시작·실패 복구 |
 | [check-ready.py](check-ready.py) | 새 화면과 DB 조회 API의 정상 응답 검사 |
 | [yasong-art-gallery.service](yasong-art-gallery.service) | 앱 계정·환경파일·업로드 경로·실행 설정 |
+| [bootstrap-admin.sh](bootstrap-admin.sh) | 서버 터미널에서 명시적으로 실행하는 최초 관리자 생성 |
 | [nginx/](nginx/) | 프록시 설정 참고 자료. 실제 도메인·인증서와 대조 필요 |
 | [워크플로](../.github/workflows/ci-cd.yml) | CI와 수동 운영 배포 정의 |
 

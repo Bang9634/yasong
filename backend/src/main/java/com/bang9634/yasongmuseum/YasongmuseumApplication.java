@@ -7,6 +7,9 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.env.Environment;
 
+import com.bang9634.yasongmuseum.user.bootstrap.AdminBootstrapCommand;
+
+import java.util.Arrays;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 
@@ -18,6 +21,10 @@ public class YasongmuseumApplication {
 	private static final Logger logger = LoggerFactory.getLogger(YasongmuseumApplication.class);
 
 	public static void main(String[] args) {
+		if (Arrays.asList(args).contains(AdminBootstrapCommand.OPTION)) {
+			System.exit(AdminBootstrapCommand.run(args));
+			return;
+		}
 		SpringApplication.run(YasongmuseumApplication.class, args);
 	}
 

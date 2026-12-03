@@ -50,6 +50,10 @@ GRANT ALL PRIVILEGES ON yasongmuseum.* TO 'yasongmuseum'@'localhost';
 
 통계 기능의 선택 설정은 `google.analytics.property-id`, `google.analytics.credentials-path`입니다. 운영에서는 각각 `GA_PROPERTY_ID`, `GA_CREDENTIALS_PATH`에 대응합니다. [Google Analytics 설정 안내](GOOGLE_ANALYTICS_SETUP.md)를 참고하고 자격증명 JSON은 저장소 밖에 둡니다.
 
+## 최초 관리자 준비
+
+새 DB의 스키마를 준비한 뒤 서버 터미널에서 관리자 초기화 명령을 실행합니다. 계정 정보는 대화형으로 입력하며, 비밀번호는 기존 로그인과 같은 BCrypt 설정으로 저장합니다. 기존 ADMIN이 있으면 생성하지 않고 기존 계정을 보존합니다. [최초 관리자 생성 절차](../deployment/guides/production.md#최초-관리자-생성)를 참고하세요.
+
 ## 빌드와 테스트
 
 프런트까지 포함하는 빌드는 저장소 루트에서 `./scripts/build.sh`로 수행합니다. `mvn package`만 실행하면 프런트 빌드가 갱신되지 않습니다. 산출물은 `target/yasong-art-gallery.jar`입니다.
@@ -61,6 +65,10 @@ DB 없이 실행 가능한 파일 경로·다운로드 단위 테스트 예시�
 ```
 
 전체 통합 테스트는 개발/일회용 MySQL과 설정이 필요합니다. CI는 MySQL 8.4를 별도로 생성하며, 운영 DB나 자격증명은 사용하지 않습니다. 로컬 전체 검증 절차는 [루트 README](../README.md#설치와-로컬-실행)를 따릅니다.
+
+관리자 초기화 통합 테스트는 CI에서 `BOOTSTRAP_INTEGRATION_TESTS=true`로 실행합니다. 로컬에서 실행할 때도 새 일회용 MySQL과 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, 테스트용 `JWT_SECRET`을 명시적으로 준비합니다. 이 테스트는 loopback의 `yasongmuseum_ci` 또는 `yasong_bootstrap_test_`로 시작하는 전용 DB만 허용하며, 테스트가 만든 계정 데이터를 정리합니다. 운영·일반 개발 DB를 사용하지 않습니다.
+
+CI는 패키징 후 `BOOTSTRAP_CLI_TESTS=true`로 실제 JAR의 대화형 입력·생성·재실행과 정상 서버 재시작 후 로그인을 검사합니다. 이 검사는 새 전용 DB에서 한 번 실행하며 생성한 계정은 일회용 DB와 함께 폐기합니다.
 
 ## Java 편집기 오류
 

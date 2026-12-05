@@ -16,14 +16,14 @@ import lombok.extern.slf4j.Slf4j;
  * <p>A database rollback does not undo filesystem work, so callers store the new file first,
  * change the DB reference, and let this class finish the file side once the outcome is known:
  * <ul>
- *   <li>committed: files scheduled with {@link #deleteAfterCommit(String)} are removed unless
- *       committed data still refers to them (a shared or embedded file is kept);</li>
+ *   <li>committed: files scheduled with {@link #deleteAfterCommit(String)} are removed after the
+ *       delete delay unless committed data still refers to them (a shared or embedded file is kept);</li>
  *   <li>rolled back: files stored in this transaction are removed;</li>
  *   <li>unknown outcome: nothing is removed immediately, because either reference may be live.</li>
  * </ul>
  *
- * <p>Deletions are recorded in {@link PendingFileDeletions} inside the transaction. A failed
- * deletion, or one interrupted by a restart after commit, is retried by {@link FileCleanupScheduler}.
+ * <p>Deletions are recorded in {@link PendingFileDeletions} inside the transaction and carried out
+ * by {@link FileCleanupScheduler}, which also retries failures and rows left by a restart.
  */
 @Component
 @Slf4j
@@ -45,27 +45,14 @@ public class TransactionalFileOperations {
         return removeOnRollback(fileStorageService.saveDocumentFile(file, subDir, prefix));
     }
 
-    /** Removes a file only after the surrounding transaction has committed. */
+    /** Removes a file only after the surrounding transaction has committed and the delete delay has passed. */
     public void deleteAfterCommit(String url) {
         if (url == null || url.isBlank()) {
             return;
         }
         requireTransaction();
-        long id = pendingDeletions.schedule(url);
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_COMMITTED) {
-                    try {
-                        pendingDeletions.process(id);
-                    } catch (RuntimeException e) {
-                        log.warn("Deleting {} after commit failed; it stays queued for retry", url, e);
-                    }
-                } else if (status == STATUS_UNKNOWN) {
-                    log.warn("Transaction outcome unknown; deletion of {} is left to the retry job", url);
-                }
-            }
-        });
+        // The queued row commits or rolls back with the change; the scheduler deletes the file once due.
+        pendingDeletions.schedule(url);
     }
 
     /**

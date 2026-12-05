@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -61,8 +63,12 @@ public class OrphanFileReportService {
         List<OrphanFile> orphans = new ArrayList<>();
 
         for (Path file : uploadedFiles()) {
+            BasicFileAttributes attributes = attributes(file);
+            if (attributes == null) {
+                continue; // removed by a concurrent cleanup after the directory was listed
+            }
             scanned++;
-            Instant modified = lastModified(file);
+            Instant modified = attributes.lastModifiedTime().toInstant();
             if (modified.isAfter(cutoff)) {
                 recent++;
                 continue;
@@ -76,7 +82,7 @@ public class OrphanFileReportService {
                 referenced++;
                 continue;
             }
-            long size = size(file);
+            long size = attributes.size();
             orphanBytes += size;
             orphans.add(new OrphanFile(url, size, modified));
         }
@@ -109,17 +115,12 @@ public class OrphanFileReportService {
             .collect(Collectors.joining("/"));
     }
 
-    private static Instant lastModified(Path file) {
+    /** Returns null when the file has disappeared since the directory was listed. */
+    private static BasicFileAttributes attributes(Path file) {
         try {
-            return Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
-    }
-
-    private static long size(Path file) {
-        try {
-            return Files.size(file);
+            return Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException e) {
+            return null;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

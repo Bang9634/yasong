@@ -46,11 +46,12 @@ import com.bang9634.yasongmuseum.website.exception.FileUploadException;
 import com.bang9634.yasongmuseum.website.service.WebsiteSettingsService;
 
 /** Verifies image replacement against real MySQL commits, rollbacks and row locks. */
-@SpringBootTest(properties = "spring.profiles.active=prod")
+@SpringBootTest(properties = {"spring.profiles.active=prod", "file.cleanup.scheduler-enabled=false"})
 @EnabledIfEnvironmentVariable(named = "FILE_INTEGRATION_TESTS", matches = "true")
 class ImageReplacementIntegrationTest {
     private static final Path UPLOADS = createUploadDirectory();
     private static final LocalDateTime START = LocalDateTime.of(2030, 1, 1, 0, 0);
+    private static final String BIOGRAPHY_SECTIONS = "biography-sections";
 
     @Autowired ExhibitionService exhibitions;
     @Autowired ExhibitionRepository exhibitionRepository;
@@ -59,6 +60,7 @@ class ImageReplacementIntegrationTest {
     @Autowired PhotoService photos;
     @Autowired PhotoRepository photoRepository;
     @Autowired WebsiteSettingsService websiteSettings;
+    @Autowired PendingFileDeletions pending;
     @Autowired TransactionTemplate transactions;
     @Autowired JdbcTemplate jdbc;
 
@@ -86,11 +88,12 @@ class ImageReplacementIntegrationTest {
         jdbc.update("DELETE FROM exhibitions WHERE title LIKE 'file-test-%'");
         jdbc.update("DELETE FROM collections WHERE title LIKE 'file-test-%'");
         jdbc.update("DELETE FROM photos WHERE title LIKE 'file-test-%'");
-        jdbc.update("DELETE FROM website_settings WHERE setting_key = ?", ImageType.BIOGRAPHY.getSettingKey());
+        jdbc.update("DELETE FROM website_settings WHERE setting_key IN (?, ?)", ImageType.BIOGRAPHY.getSettingKey(), BIOGRAPHY_SECTIONS);
+        jdbc.update("DELETE FROM pending_file_deletions");
     }
 
     @Test
-    void successfulReplacementKeepsThePreviousFileUntilCommitAndThenRemovesIt() {
+    void successfulReplacementKeepsThePreviousFileUntilTheQueuedDeletionIsDue() {
         String oldUrl = seedFile("exhibitions");
         Long id = seedExhibition(oldUrl);
 
@@ -101,8 +104,30 @@ class ImageReplacementIntegrationTest {
         });
 
         assertEquals(newUrl, exhibitionImage(id));
+        assertTrue(exists(oldUrl), "Deletion waits for the delete delay after commit");
+        pending.processDue();
+        assertTrue(exists(oldUrl), "A queued deletion is not processed before it is due");
+
+        flushDeletions();
+
         assertFalse(exists(oldUrl));
         assertTrue(exists(newUrl));
+    }
+
+    @Test
+    void biographyImagesUploadedInOneSaveSurviveWhenTheSectionsJsonReferencesThem() {
+        // The biography editor uploads every section image under the same setting key, then saves
+        // all URLs as JSON. Each upload queues the previous image, which the JSON still uses.
+        String first = websiteSettings.uploadImage(image("a.webp"), ImageType.BIOGRAPHY).getImageUrl();
+        String second = websiteSettings.uploadImage(image("b.webp"), ImageType.BIOGRAPHY).getImageUrl();
+        websiteSettings.updateTextSetting(BIOGRAPHY_SECTIONS,
+            "[{\"id\":1,\"imageUrl\":\"" + first + "\"},{\"id\":2,\"imageUrl\":\"" + second + "\"}]");
+
+        flushDeletions();
+
+        assertEquals(java.util.stream.Stream.of(fileName(first), fileName(second)).sorted().toList(),
+            files(ImageType.BIOGRAPHY.getSubDirectory()));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM pending_file_deletions", Integer.class));
     }
 
     @Test
@@ -173,6 +198,7 @@ class ImageReplacementIntegrationTest {
         String newCollection = collections.updateCollection(collectionId, collectionRequest(), image("b.webp")).getImageUrl();
         String newPhoto = photos.updatePhoto(photoId, new PhotoRequest("file-test-updated", "설명"), image("c.webp")).getImageUrl();
         String newSetting = websiteSettings.uploadImage(image("d.webp"), ImageType.BIOGRAPHY).getImageUrl();
+        flushDeletions();
 
         assertEquals(newSetting, settingImage());
         assertEquals(List.of(fileName(newCollection)), files("collections"));
@@ -206,11 +232,18 @@ class ImageReplacementIntegrationTest {
             String secondUrl = second.get(30, TimeUnit.SECONDS);
 
             assertEquals(secondUrl, exhibitionImage(id));
+            flushDeletions();
             assertEquals(List.of(fileName(secondUrl)), files("exhibitions"));
         } finally {
             releaseFirst.countDown();
             executor.shutdownNow();
         }
+    }
+
+    /** Makes every queued deletion due and runs the job the scheduler would run. */
+    private void flushDeletions() {
+        jdbc.update("UPDATE pending_file_deletions SET next_attempt_at = NOW() - INTERVAL 1 SECOND");
+        pending.processDue();
     }
 
     private Long seedExhibition(String imageUrl) {

@@ -68,6 +68,8 @@ DB 없이 실행 가능한 파일 경로·다운로드 단위 테스트 예시�
 
 관리자 초기화 통합 테스트는 CI에서 `BOOTSTRAP_INTEGRATION_TESTS=true`로 실행합니다. 로컬에서 실행할 때도 새 일회용 MySQL과 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, 테스트용 `JWT_SECRET`을 명시적으로 준비합니다. 이 테스트는 loopback의 `yasongmuseum_ci` 또는 `yasong_bootstrap_test_`로 시작하는 전용 DB만 허용하며, 테스트가 만든 계정 데이터를 정리합니다. 운영·일반 개발 DB를 사용하지 않습니다.
 
+파일 교체 통합 테스트는 CI에서 `FILE_INTEGRATION_TESTS=true`로 실행합니다. 같은 환경변수 준비가 필요하고, loopback의 `yasongmuseum_ci` 또는 `yasong_file_test_`로 시작하는 전용 DB만 허용합니다. 업로드 파일은 테스트용 임시 디렉터리에만 만들며 실제 `uploads/`는 사용하지 않습니다.
+
 CI는 패키징 후 `BOOTSTRAP_CLI_TESTS=true`로 실제 JAR의 대화형 입력·생성·재실행과 정상 서버 재시작 후 로그인을 검사합니다. 이 검사는 새 전용 DB에서 한 번 실행하며 생성한 계정은 일회용 DB와 함께 폐기합니다.
 
 ## Java 편집기 오류

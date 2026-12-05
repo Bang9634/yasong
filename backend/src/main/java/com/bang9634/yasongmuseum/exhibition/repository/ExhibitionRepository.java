@@ -4,11 +4,14 @@ import com.bang9634.yasongmuseum.exhibition.entity.Exhibition;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
+import java.util.Optional;
 
 @Repository
 public interface ExhibitionRepository extends JpaRepository<Exhibition, Long> {
@@ -38,4 +41,9 @@ public interface ExhibitionRepository extends JpaRepository<Exhibition, Long> {
         @Param("now") LocalDateTime now,
         Pageable pageable
     );
+
+    /** Locks the row so concurrent updates cannot overwrite a replaced image reference. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT e FROM Exhibition e WHERE e.id = :id")
+    Optional<Exhibition> findByIdForUpdate(@Param("id") Long id);
 }

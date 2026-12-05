@@ -17,6 +17,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.mock.web.MockMultipartFile;
 
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.exhibition.dto.CreateExhibitionRequest;
 import com.bang9634.yasongmuseum.exhibition.dto.UpdateExhibitionRequest;
 import com.bang9634.yasongmuseum.exhibition.entity.Exhibition;
@@ -29,13 +30,15 @@ class ExhibitionServiceTest {
 
     private ExhibitionRepository repository;
     private FileStorageService storage;
+    private TransactionalFileOperations fileOperations;
     private ExhibitionService service;
 
     @BeforeEach
     void setUp() {
         repository = mock(ExhibitionRepository.class);
         storage = mock(FileStorageService.class);
-        service = new ExhibitionService(repository, storage);
+        fileOperations = mock(TransactionalFileOperations.class);
+        service = new ExhibitionService(repository, storage, fileOperations);
     }
 
     @ParameterizedTest
@@ -61,7 +64,7 @@ class ExhibitionServiceTest {
     @Test
     void changingAnExistingExhibitionToGeneralKeepsItsImageWhenNoImageIsUploaded() {
         var existing = exhibition(ExhibitionType.RETROSPECTIVE);
-        when(repository.findById(1L)).thenReturn(Optional.of(existing));
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(existing));
         var request = new UpdateExhibitionRequest(
             "일반 전시", "장소", "설명", ExhibitionType.GENERAL, START, END);
 
@@ -70,7 +73,7 @@ class ExhibitionServiceTest {
         assertEquals(ExhibitionType.GENERAL, existing.getType());
         assertEquals(ExhibitionType.GENERAL, response.getType());
         assertEquals("/uploads/exhibitions/existing.webp", response.getImageUrl());
-        verifyNoInteractions(storage);
+        verifyNoInteractions(storage, fileOperations);
     }
 
     @Test

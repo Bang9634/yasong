@@ -8,6 +8,7 @@ import com.bang9634.yasongmuseum.collection.exception.CollectionNotFoundExceptio
 import com.bang9634.yasongmuseum.collection.repository.CollectionRepository;
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -28,6 +29,7 @@ public class CollectionService {
 
     private final CollectionRepository collectionRepository;
     private final FileStorageService fileStorageService;
+    private final TransactionalFileOperations fileOperations;
 
     private static final String COLLECTION_IMAGE_DIR = "collections";
     private static final String COLLECTION_IMAGE_PREFIX = "collection-";
@@ -97,16 +99,14 @@ public class CollectionService {
      */
     @Transactional
     public CollectionResponse updateCollection(Long id, UpdateCollectionRequest request, MultipartFile imageFile) {
-        ArtCollection collection = collectionRepository.findById(id)
+        ArtCollection collection = collectionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new CollectionNotFoundException(id));
 
         // Update image if new file provided
         if (imageFile != null && !imageFile.isEmpty()) {
-            // Delete old image
-            fileStorageService.deleteFile(collection.getImageUrl());
-
-            // Upload new image
-            String newImageUrl = fileStorageService.saveFile(imageFile, COLLECTION_IMAGE_DIR, COLLECTION_IMAGE_PREFIX);
+            // Keep the current file until the new reference has been committed
+            String newImageUrl = fileOperations.replaceImage(
+                    collection.getImageUrl(), imageFile, COLLECTION_IMAGE_DIR, COLLECTION_IMAGE_PREFIX);
             collection.setImageUrl(newImageUrl);
         }
 

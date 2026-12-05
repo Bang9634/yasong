@@ -1,6 +1,6 @@
 package com.bang9634.yasongmuseum.website.service;
 
-import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.website.dto.ImageResponse;
 import com.bang9634.yasongmuseum.website.dto.TextSettingResponse;
 import com.bang9634.yasongmuseum.website.dto.UploadImageResponse;
@@ -20,7 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class WebsiteSettingsService {
 
     private final WebsiteSettingsRepository websiteSettingsRepository;
-    private final FileStorageService fileStorageService;
+    private final TransactionalFileOperations fileOperations;
 
     /**
      * Get image URL by image type
@@ -50,24 +50,20 @@ public class WebsiteSettingsService {
      */
     @Transactional
     public UploadImageResponse uploadImage(MultipartFile file, ImageType imageType) {
-        // 1. Save file using FileStorageService
-        String imageUrl = fileStorageService.saveFile(
-                file, 
-                imageType.getSubDirectory(), 
-                imageType.getFilePrefix()
-        );
-
-        // 2. Save or update URL in DB
-        WebsiteSettings setting = websiteSettingsRepository.findBySettingKey(imageType.getSettingKey())
+        // 1. Lock the existing setting row so concurrent uploads replace it one at a time
+        WebsiteSettings setting = websiteSettingsRepository.findBySettingKeyForUpdate(imageType.getSettingKey())
                 .orElse(WebsiteSettings.builder()
                         .settingKey(imageType.getSettingKey())
                         .description(imageType.getDescription())
                         .build());
 
-        // 3. Delete old file if exists
-        if (setting.getSettingValue() != null && !setting.getSettingValue().isEmpty()) {
-            fileStorageService.deleteFile(setting.getSettingValue());
-        }
+        // 2. Store the new file; the previous one is removed only after the new URL is committed
+        String imageUrl = fileOperations.replaceImage(
+                setting.getSettingValue(),
+                file,
+                imageType.getSubDirectory(),
+                imageType.getFilePrefix()
+        );
 
         setting.updateValue(imageUrl);
         websiteSettingsRepository.save(setting);

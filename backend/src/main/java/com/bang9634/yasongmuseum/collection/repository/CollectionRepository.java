@@ -3,6 +3,8 @@ package com.bang9634.yasongmuseum.collection.repository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Repository;
 import com.bang9634.yasongmuseum.collection.entity.ArtCollection;
 
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface CollectionRepository extends JpaRepository<ArtCollection, Long>{
@@ -46,4 +49,9 @@ public interface CollectionRepository extends JpaRepository<ArtCollection, Long>
      */
     @Query(value = "SELECT * FROM collections WHERE (:excludeId IS NULL OR id != :excludeId) ORDER BY RAND()", nativeQuery = true)
     List<ArtCollection> findRandomCollections(@Param("excludeId") Long excludeId, Pageable pageable);
+
+    /** Locks the row so concurrent updates cannot overwrite a replaced image reference. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM ArtCollection c WHERE c.id = :id")
+    Optional<ArtCollection> findByIdForUpdate(@Param("id") Long id);
 }

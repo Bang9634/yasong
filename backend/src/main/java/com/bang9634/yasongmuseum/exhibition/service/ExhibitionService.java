@@ -2,6 +2,7 @@ package com.bang9634.yasongmuseum.exhibition.service;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.exhibition.dto.CreateExhibitionRequest;
 import com.bang9634.yasongmuseum.exhibition.dto.ExhibitionResponse;
 import com.bang9634.yasongmuseum.exhibition.dto.UpdateExhibitionRequest;
@@ -27,6 +28,7 @@ public class ExhibitionService {
 
     private final ExhibitionRepository exhibitionRepository;
     private final FileStorageService fileStorageService;
+    private final TransactionalFileOperations fileOperations;
 
     private static final String EXHIBITION_IMAGE_DIR = "exhibitions";
     private static final String EXHIBITION_IMAGE_PREFIX = "exhibition-";
@@ -82,16 +84,14 @@ public class ExhibitionService {
      */
     @Transactional
     public ExhibitionResponse updateExhibition(Long id, UpdateExhibitionRequest request, MultipartFile imageFile) {
-        Exhibition exhibition = exhibitionRepository.findById(id)
+        Exhibition exhibition = exhibitionRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ExhibitionNotFoundException(id));
 
         // Update image if new file provided
         if (imageFile != null && !imageFile.isEmpty()) {
-            // Delete old image
-            fileStorageService.deleteFile(exhibition.getImageUrl());
-
-            // Upload new image
-            String newImageUrl = fileStorageService.saveFile(imageFile, EXHIBITION_IMAGE_DIR, EXHIBITION_IMAGE_PREFIX);
+            // Keep the current file until the new reference has been committed
+            String newImageUrl = fileOperations.replaceImage(
+                    exhibition.getImageUrl(), imageFile, EXHIBITION_IMAGE_DIR, EXHIBITION_IMAGE_PREFIX);
             exhibition.setImageUrl(newImageUrl);
         }
 

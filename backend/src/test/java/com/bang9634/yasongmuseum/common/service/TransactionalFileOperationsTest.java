@@ -1,6 +1,7 @@
 package com.bang9634.yasongmuseum.common.service;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,11 +24,13 @@ class TransactionalFileOperationsTest {
 
     @TempDir Path uploads;
     private TransactionalFileOperations operations;
+    private UploadReferenceChecker references;
 
     @BeforeEach
     void setUp() throws IOException {
         var storage = new FileStorageService(new UploadStoragePaths(uploads.toString()));
-        operations = new TransactionalFileOperations(storage);
+        references = mock(UploadReferenceChecker.class);
+        operations = new TransactionalFileOperations(storage, references);
         Files.createDirectories(uploads.resolve("exhibitions"));
         Files.write(uploads.resolve("exhibitions/old.webp"), new byte[] {1});
     }
@@ -95,6 +98,36 @@ class TransactionalFileOperationsTest {
         assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
         complete(TransactionSynchronization.STATUS_COMMITTED);
         assertEquals(Stream.of("old.webp", fileName(url)).sorted().toList(), files());
+    }
+
+    @Test
+    void committedDeletionKeepsAFileThatOtherDataStillReferences() {
+        when(references.isReferenced(OLD_URL)).thenReturn(true);
+        begin();
+        String url = operations.replaceImage(OLD_URL, image("new.webp"), "exhibitions", "exhibition-");
+        complete(TransactionSynchronization.STATUS_COMMITTED);
+
+        assertEquals(Stream.of("old.webp", fileName(url)).sorted().toList(), files());
+    }
+
+    @Test
+    void committedDeletionKeepsTheFileWhenReferencesCannotBeChecked() {
+        when(references.isReferenced(OLD_URL)).thenThrow(new IllegalStateException("database unavailable"));
+        begin();
+        operations.deleteAfterCommit(OLD_URL);
+        complete(TransactionSynchronization.STATUS_COMMITTED);
+
+        assertEquals(List.of("old.webp"), files());
+    }
+
+    @Test
+    void rolledBackDeletionDoesNotEvenCheckReferences() {
+        begin();
+        operations.deleteAfterCommit(OLD_URL);
+        complete(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+        assertEquals(List.of("old.webp"), files());
+        verifyNoInteractions(references);
     }
 
     private static void begin() {

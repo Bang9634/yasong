@@ -16,7 +16,8 @@ import lombok.extern.slf4j.Slf4j;
  * <p>A database rollback does not undo filesystem work, so callers store the new file first,
  * change the DB reference, and let this class finish the file side once the outcome is known:
  * <ul>
- *   <li>committed: files scheduled with {@link #deleteAfterCommit(String)} are removed;</li>
+ *   <li>committed: files scheduled with {@link #deleteAfterCommit(String)} are removed unless
+ *       committed data still refers to them (a shared or embedded file is kept);</li>
  *   <li>rolled back: files created by {@link #storeImage} in this transaction are removed;</li>
  *   <li>unknown outcome: nothing is removed, because either reference may be live.</li>
  * </ul>
@@ -27,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 public class TransactionalFileOperations {
 
     private final FileStorageService fileStorageService;
+    private final UploadReferenceChecker referenceChecker;
 
     /** Validates and stores an image that is removed again unless the transaction commits. */
     public String storeImage(MultipartFile file, String subDir, String prefix) {
@@ -55,12 +57,27 @@ public class TransactionalFileOperations {
             @Override
             public void afterCompletion(int status) {
                 if (status == STATUS_COMMITTED) {
-                    fileStorageService.deleteFile(url);
+                    deleteIfUnreferenced(url);
                 } else if (status == STATUS_UNKNOWN) {
                     log.warn("Transaction outcome unknown; keeping previous file {}", url);
                 }
             }
         });
+    }
+
+    private void deleteIfUnreferenced(String url) {
+        boolean referenced;
+        try {
+            referenced = referenceChecker.isReferenced(url);
+        } catch (RuntimeException e) {
+            log.warn("Could not check references; keeping file {}", url, e);
+            return;
+        }
+        if (referenced) {
+            log.info("File is still referenced by other data; keeping {}", url);
+            return;
+        }
+        fileStorageService.deleteFile(url);
     }
 
     /**

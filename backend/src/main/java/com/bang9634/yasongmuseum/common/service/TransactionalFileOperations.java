@@ -18,9 +18,12 @@ import lombok.extern.slf4j.Slf4j;
  * <ul>
  *   <li>committed: files scheduled with {@link #deleteAfterCommit(String)} are removed unless
  *       committed data still refers to them (a shared or embedded file is kept);</li>
- *   <li>rolled back: files created by {@link #storeImage} in this transaction are removed;</li>
- *   <li>unknown outcome: nothing is removed, because either reference may be live.</li>
+ *   <li>rolled back: files stored in this transaction are removed;</li>
+ *   <li>unknown outcome: nothing is removed immediately, because either reference may be live.</li>
  * </ul>
+ *
+ * <p>Deletions are recorded in {@link PendingFileDeletions} inside the transaction. A failed
+ * deletion, or one interrupted by a restart after commit, is retried by {@link FileCleanupScheduler}.
  */
 @Component
 @Slf4j
@@ -28,23 +31,18 @@ import lombok.extern.slf4j.Slf4j;
 public class TransactionalFileOperations {
 
     private final FileStorageService fileStorageService;
-    private final UploadReferenceChecker referenceChecker;
+    private final PendingFileDeletions pendingDeletions;
 
     /** Validates and stores an image that is removed again unless the transaction commits. */
     public String storeImage(MultipartFile file, String subDir, String prefix) {
         requireTransaction();
-        String url = fileStorageService.saveFile(file, subDir, prefix);
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_ROLLED_BACK) {
-                    fileStorageService.deleteFile(url);
-                } else if (status == STATUS_UNKNOWN) {
-                    log.warn("Transaction outcome unknown; keeping newly stored file {}", url);
-                }
-            }
-        });
-        return url;
+        return removeOnRollback(fileStorageService.saveFile(file, subDir, prefix));
+    }
+
+    /** Validates and stores a document attachment that is removed again unless the transaction commits. */
+    public String storeDocument(MultipartFile file, String subDir, String prefix) {
+        requireTransaction();
+        return removeOnRollback(fileStorageService.saveDocumentFile(file, subDir, prefix));
     }
 
     /** Removes a file only after the surrounding transaction has committed. */
@@ -53,31 +51,21 @@ public class TransactionalFileOperations {
             return;
         }
         requireTransaction();
+        long id = pendingDeletions.schedule(url);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
                 if (status == STATUS_COMMITTED) {
-                    deleteIfUnreferenced(url);
+                    try {
+                        pendingDeletions.process(id);
+                    } catch (RuntimeException e) {
+                        log.warn("Deleting {} after commit failed; it stays queued for retry", url, e);
+                    }
                 } else if (status == STATUS_UNKNOWN) {
-                    log.warn("Transaction outcome unknown; keeping previous file {}", url);
+                    log.warn("Transaction outcome unknown; deletion of {} is left to the retry job", url);
                 }
             }
         });
-    }
-
-    private void deleteIfUnreferenced(String url) {
-        boolean referenced;
-        try {
-            referenced = referenceChecker.isReferenced(url);
-        } catch (RuntimeException e) {
-            log.warn("Could not check references; keeping file {}", url, e);
-            return;
-        }
-        if (referenced) {
-            log.info("File is still referenced by other data; keeping {}", url);
-            return;
-        }
-        fileStorageService.deleteFile(url);
     }
 
     /**
@@ -90,6 +78,31 @@ public class TransactionalFileOperations {
             deleteAfterCommit(previousUrl);
         }
         return url;
+    }
+
+    private String removeOnRollback(String url) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    discardNewFile(url);
+                } else if (status == STATUS_UNKNOWN) {
+                    log.warn("Transaction outcome unknown; keeping newly stored file {}", url);
+                }
+            }
+        });
+        return url;
+    }
+
+    private void discardNewFile(String url) {
+        if (fileStorageService.deleteIfPresent(url)) {
+            return;
+        }
+        try {
+            pendingDeletions.scheduleSeparately(url);
+        } catch (RuntimeException e) {
+            log.error("Could not remove or queue unused file {}", url, e);
+        }
     }
 
     private static void requireTransaction() {

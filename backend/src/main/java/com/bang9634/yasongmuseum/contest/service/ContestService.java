@@ -12,7 +12,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.exception.ResourceNotFoundException;
-import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.contest.dto.ContestAttachmentResponse;
 import com.bang9634.yasongmuseum.contest.dto.ContestResponse;
@@ -34,7 +33,6 @@ public class ContestService {
 
     private final ContestRepository contestRepository;
     private final ContestAttachmentRepository contestAttachmentRepository;
-    private final FileStorageService fileStorageService;
     private final TransactionalFileOperations fileOperations;
 
     /**
@@ -69,7 +67,7 @@ public class ContestService {
      */
     @Transactional
     public ContestResponse createContest(CreateContestRequest request, MultipartFile imageFile) {
-        String imageUrl = fileStorageService.saveFile(imageFile, "contests", "contest-");
+        String imageUrl = fileOperations.storeImage(imageFile, "contests", "contest-");
         
         Contest contest = Contest.builder()
                 .title(request.getTitle())
@@ -155,7 +153,7 @@ public class ContestService {
                 .orElseThrow(() -> new ResourceNotFoundException("공모전을 찾을 수 없습니다."));
 
         // Save file with document validation (PDF, DOC, HWP, etc.)
-        String fileUrl = fileStorageService.saveDocumentFile(file, "contests", "contest-attachment-");
+        String fileUrl = fileOperations.storeDocument(file, "contests", "contest-attachment-");
 
         // Create attachment entity
         ContestAttachment attachment = ContestAttachment.builder()
@@ -224,16 +222,9 @@ public class ContestService {
             throw new IllegalArgumentException("첨부파일이 해당 공모전에 속하지 않습니다.");
         }
 
-        // Delete physical file
-        try {
-            fileStorageService.deleteFile(attachment.getFileUrl());
-        } catch (Exception e) {
-            log.warn("Failed to delete attachment file: {}", attachment.getFileUrl(), e);
-            // Continue with DB deletion even if file deletion fails
-        }
-
-        // Delete database record
+        // Remove the record now and the physical file only after commit
         contestAttachmentRepository.delete(attachment);
+        fileOperations.deleteAfterCommit(attachment.getFileUrl());
         log.info("Attachment deleted successfully: id={}", attachmentId);
     }
 }

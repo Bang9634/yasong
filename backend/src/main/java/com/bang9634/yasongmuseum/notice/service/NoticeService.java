@@ -12,6 +12,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.notice.dto.CreateNoticeRequest;
 import com.bang9634.yasongmuseum.notice.dto.NoticeAttachmentResponse;
 import com.bang9634.yasongmuseum.notice.dto.NoticeResponse;
@@ -39,6 +40,7 @@ public class NoticeService {
     private final UserRepository userRepository;
     private final NoticeAttachmentRepository noticeAttachmentRepository;
     private final FileStorageService fileStorageService;
+    private final TransactionalFileOperations fileOperations;
 
     /**
      * Get notices with pagination and filtering
@@ -166,7 +168,7 @@ public class NoticeService {
                 .orElseThrow(() -> new NoticeNotFoundException("게시글을 찾을 수 없습니다."));
 
         // Save file with document validation
-        String fileUrl = fileStorageService.saveDocumentFile(file, "notices", "notice-attachment-");
+        String fileUrl = fileOperations.storeDocument(file, "notices", "notice-attachment-");
 
         // Create attachment entity
         NoticeAttachment attachment = NoticeAttachment.builder()
@@ -212,11 +214,9 @@ public class NoticeService {
             throw new NoticeNotFoundException("해당 게시글의 첨부파일이 아닙니다.");
         }
 
-        // Delete physical file
-        fileStorageService.deleteFile(attachment.getFileUrl());
-
-        // Delete from database
+        // Remove the record now and the physical file only after commit
         noticeAttachmentRepository.delete(attachment);
+        fileOperations.deleteAfterCommit(attachment.getFileUrl());
         log.info("Attachment deleted successfully: {}", attachmentId);
     }
 }

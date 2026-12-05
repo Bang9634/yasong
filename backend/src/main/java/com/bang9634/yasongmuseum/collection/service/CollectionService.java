@@ -7,7 +7,6 @@ import com.bang9634.yasongmuseum.collection.entity.ArtCollection;
 import com.bang9634.yasongmuseum.collection.exception.CollectionNotFoundException;
 import com.bang9634.yasongmuseum.collection.repository.CollectionRepository;
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
-import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,7 +27,6 @@ import java.util.stream.Collectors;
 public class CollectionService {
 
     private final CollectionRepository collectionRepository;
-    private final FileStorageService fileStorageService;
     private final TransactionalFileOperations fileOperations;
 
     private static final String COLLECTION_IMAGE_DIR = "collections";
@@ -75,7 +73,7 @@ public class CollectionService {
     @Transactional
     public CollectionResponse createCollection(CreateCollectionRequest request, MultipartFile imageFile) {
         // 1. Upload image
-        String imageUrl = fileStorageService.saveFile(imageFile, COLLECTION_IMAGE_DIR, COLLECTION_IMAGE_PREFIX);
+        String imageUrl = fileOperations.storeImage(imageFile, COLLECTION_IMAGE_DIR, COLLECTION_IMAGE_PREFIX);
 
         // 2. Create collection entity
         ArtCollection collection = ArtCollection.builder()
@@ -133,11 +131,8 @@ public class CollectionService {
         ArtCollection collection = collectionRepository.findById(id)
                 .orElseThrow(() -> new CollectionNotFoundException(id));
 
-        // Delete image file
-        fileStorageService.deleteFile(collection.getImageUrl());
-
-        // Delete entity
         collectionRepository.delete(collection);
+        fileOperations.deleteAfterCommit(collection.getImageUrl());
 
         log.info("Collection deleted: id={}, title={}", id, collection.getTitle());
     }

@@ -1,18 +1,12 @@
 package com.bang9634.yasongmuseum.common.service;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
-
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.List;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -21,18 +15,22 @@ import com.bang9634.yasongmuseum.website.exception.FileUploadException;
 
 class TransactionalFileOperationsTest {
     private static final String OLD_URL = "/uploads/exhibitions/old.webp";
+    private static final String NEW_URL = "/uploads/exhibitions/exhibition-new.webp";
+    private static final MockMultipartFile IMAGE = new MockMultipartFile("image", "new.webp", "image/webp", new byte[] {1});
 
-    @TempDir Path uploads;
+    private FileStorageService storage;
+    private PendingFileDeletions pending;
     private TransactionalFileOperations operations;
-    private UploadReferenceChecker references;
 
     @BeforeEach
-    void setUp() throws IOException {
-        var storage = new FileStorageService(new UploadStoragePaths(uploads.toString()));
-        references = mock(UploadReferenceChecker.class);
-        operations = new TransactionalFileOperations(storage, references);
-        Files.createDirectories(uploads.resolve("exhibitions"));
-        Files.write(uploads.resolve("exhibitions/old.webp"), new byte[] {1});
+    void setUp() {
+        storage = mock(FileStorageService.class);
+        pending = mock(PendingFileDeletions.class);
+        operations = new TransactionalFileOperations(storage, pending);
+        when(storage.saveFile(IMAGE, "exhibitions", "exhibition-")).thenReturn(NEW_URL);
+        when(storage.saveDocumentFile(IMAGE, "notices", "notice-attachment-")).thenReturn(NEW_URL);
+        when(storage.deleteIfPresent(anyString())).thenReturn(true);
+        when(pending.schedule(OLD_URL)).thenReturn(7L);
     }
 
     @AfterEach
@@ -44,90 +42,93 @@ class TransactionalFileOperationsTest {
     }
 
     @Test
-    void committedReplacementRemovesOnlyThePreviousFile() {
+    void committedReplacementQueuesThePreviousFileInTheTransactionAndProcessesItAfterCommit() {
         begin();
-        String url = operations.replaceImage(OLD_URL, image("new.webp"), "exhibitions", "exhibition-");
+        assertEquals(NEW_URL, operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-"));
+        verify(pending).schedule(OLD_URL);
+        verify(pending, never()).process(anyLong());
+
         complete(TransactionSynchronization.STATUS_COMMITTED);
 
-        assertEquals(List.of(fileName(url)), files());
+        verify(pending).process(7L);
+        verify(storage, never()).deleteIfPresent(anyString());
     }
 
     @Test
-    void rolledBackReplacementKeepsThePreviousFileAndRemovesTheNewOne() {
+    void rolledBackReplacementRemovesOnlyTheNewFile() {
         begin();
-        operations.replaceImage(OLD_URL, image("new.webp"), "exhibitions", "exhibition-");
+        operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-");
         complete(TransactionSynchronization.STATUS_ROLLED_BACK);
 
-        assertEquals(List.of("old.webp"), files());
+        verify(storage).deleteIfPresent(NEW_URL);
+        verify(storage, never()).deleteIfPresent(OLD_URL);
+        verify(pending, never()).process(anyLong());
     }
 
     @Test
-    void unknownOutcomeKeepsBothFilesBecauseEitherMayBeReferenced() {
+    void newFileThatCannotBeRemovedOnRollbackIsQueuedSeparately() {
+        when(storage.deleteIfPresent(NEW_URL)).thenReturn(false);
         begin();
-        String url = operations.replaceImage(OLD_URL, image("new.webp"), "exhibitions", "exhibition-");
+        operations.storeImage(IMAGE, "exhibitions", "exhibition-");
+        complete(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+        verify(pending).scheduleSeparately(NEW_URL);
+    }
+
+    @Test
+    void rolledBackDocumentUploadRemovesTheStoredDocument() {
+        begin();
+        assertEquals(NEW_URL, operations.storeDocument(IMAGE, "notices", "notice-attachment-"));
+        complete(TransactionSynchronization.STATUS_ROLLED_BACK);
+
+        verify(storage).deleteIfPresent(NEW_URL);
+    }
+
+    @Test
+    void unknownOutcomeRemovesNothingAndLeavesTheQueuedRowToTheRetryJob() {
+        begin();
+        operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-");
         complete(TransactionSynchronization.STATUS_UNKNOWN);
 
-        assertEquals(Stream.of("old.webp", fileName(url)).sorted().toList(), files());
+        verify(storage, never()).deleteIfPresent(anyString());
+        verify(pending, never()).process(anyLong());
     }
 
     @Test
-    void rejectedReplacementLeavesThePreviousFileAndSchedulesNothing() {
+    void failureWhileProcessingAfterCommitDoesNotEscapeTheCallback() {
+        doThrow(new IllegalStateException("database unavailable")).when(pending).process(7L);
+        begin();
+        operations.deleteAfterCommit(OLD_URL);
+
+        assertDoesNotThrow(() -> complete(TransactionSynchronization.STATUS_COMMITTED));
+    }
+
+    @Test
+    void rejectedReplacementQueuesNothing() {
+        when(storage.saveFile(IMAGE, "exhibitions", "exhibition-")).thenThrow(new FileUploadException("invalid"));
         begin();
         assertThrows(FileUploadException.class, () ->
-            operations.replaceImage(OLD_URL, image("payload.txt"), "exhibitions", "exhibition-"));
+            operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-"));
 
         assertTrue(TransactionSynchronizationManager.getSynchronizations().isEmpty());
-        complete(TransactionSynchronization.STATUS_COMMITTED);
-        assertEquals(List.of("old.webp"), files());
+        verifyNoInteractions(pending);
     }
 
     @Test
     void fileChangesOutsideATransactionAreRejectedBeforeAnythingIsStored() {
         assertThrows(IllegalStateException.class, () ->
-            operations.replaceImage(OLD_URL, image("new.webp"), "exhibitions", "exhibition-"));
+            operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-"));
         assertThrows(IllegalStateException.class, () -> operations.deleteAfterCommit(OLD_URL));
 
-        assertEquals(List.of("old.webp"), files());
+        verifyNoInteractions(storage, pending);
     }
 
     @Test
-    void replacingAMissingReferenceSchedulesNoDeletion() {
+    void replacingAMissingReferenceQueuesNoDeletion() {
         begin();
-        String url = operations.replaceImage(null, image("new.webp"), "exhibitions", "exhibition-");
+        operations.replaceImage(null, IMAGE, "exhibitions", "exhibition-");
 
-        assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
-        complete(TransactionSynchronization.STATUS_COMMITTED);
-        assertEquals(Stream.of("old.webp", fileName(url)).sorted().toList(), files());
-    }
-
-    @Test
-    void committedDeletionKeepsAFileThatOtherDataStillReferences() {
-        when(references.isReferenced(OLD_URL)).thenReturn(true);
-        begin();
-        String url = operations.replaceImage(OLD_URL, image("new.webp"), "exhibitions", "exhibition-");
-        complete(TransactionSynchronization.STATUS_COMMITTED);
-
-        assertEquals(Stream.of("old.webp", fileName(url)).sorted().toList(), files());
-    }
-
-    @Test
-    void committedDeletionKeepsTheFileWhenReferencesCannotBeChecked() {
-        when(references.isReferenced(OLD_URL)).thenThrow(new IllegalStateException("database unavailable"));
-        begin();
-        operations.deleteAfterCommit(OLD_URL);
-        complete(TransactionSynchronization.STATUS_COMMITTED);
-
-        assertEquals(List.of("old.webp"), files());
-    }
-
-    @Test
-    void rolledBackDeletionDoesNotEvenCheckReferences() {
-        begin();
-        operations.deleteAfterCommit(OLD_URL);
-        complete(TransactionSynchronization.STATUS_ROLLED_BACK);
-
-        assertEquals(List.of("old.webp"), files());
-        verifyNoInteractions(references);
+        verifyNoInteractions(pending);
     }
 
     private static void begin() {
@@ -140,21 +141,5 @@ class TransactionalFileOperationsTest {
         TransactionSynchronizationManager.clearSynchronization();
         TransactionSynchronizationManager.setActualTransactionActive(false);
         synchronizations.forEach(synchronization -> synchronization.afterCompletion(status));
-    }
-
-    private static MockMultipartFile image(String name) {
-        return new MockMultipartFile("image", name, "image/webp", new byte[] {2});
-    }
-
-    private static String fileName(String url) {
-        return url.substring(url.lastIndexOf('/') + 1);
-    }
-
-    private List<String> files() {
-        try (var stream = Files.list(uploads.resolve("exhibitions"))) {
-            return stream.map(path -> path.getFileName().toString()).sorted().toList();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

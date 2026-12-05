@@ -89,25 +89,42 @@ public class FileStorageService {
     }
 
     /**
-     * Delete file by URL path
-     * 
+     * Delete file by URL path, logging but otherwise ignoring failures.
+     * Prefer {@link TransactionalFileOperations} for changes tied to database records.
+     *
      * @param fileUrl File URL (e.g., "/uploads/hero/hero-uuid.jpg")
      */
     public void deleteFile(String fileUrl) {
+        deleteIfPresent(fileUrl);
+    }
+
+    /**
+     * Delete file by URL path.
+     *
+     * @return false only when an existing upload could not be removed and the deletion may be retried;
+     *         a missing file or a URL outside the upload directory counts as nothing left to delete
+     */
+    public boolean deleteIfPresent(String fileUrl) {
         if (fileUrl == null || fileUrl.isEmpty()) {
-            return;
+            return true;
+        }
+
+        Path filePath;
+        try {
+            filePath = storagePaths.resolveUrl(fileUrl);
+        } catch (IllegalArgumentException e) {
+            log.warn("Ignoring deletion of a URL outside the upload directory: {}", fileUrl);
+            return true;
         }
 
         try {
-            Path filePath = storagePaths.resolveUrl(fileUrl);
-            
-            if (Files.exists(filePath)) {
-                Files.delete(filePath);
+            if (Files.deleteIfExists(filePath)) {
                 log.info("File deleted successfully: {}", fileUrl);
             }
-        } catch (IOException | IllegalArgumentException e) {
+            return true;
+        } catch (IOException e) {
             log.warn("Failed to delete file: {}", fileUrl, e);
-            // Don't throw exception - deletion failure shouldn't block the main operation
+            return false;
         }
     }
 

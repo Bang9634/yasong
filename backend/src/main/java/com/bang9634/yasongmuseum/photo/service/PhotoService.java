@@ -9,7 +9,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
-import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.photo.dto.PhotoRequest;
 import com.bang9634.yasongmuseum.photo.dto.PhotoResponse;
@@ -30,7 +29,6 @@ public class PhotoService {
     private static final String PHOTO_IMAGE_PREFIX = "photo-";
 
     private final PhotoRepository photoRepository;
-    private final FileStorageService fileStorageService;
     private final TransactionalFileOperations fileOperations;
 
     /**
@@ -68,7 +66,7 @@ public class PhotoService {
         log.info("Creating photo: {}", request.getTitle());
         
         // 1. Upload image
-        String imageUrl = fileStorageService.saveFile(imageFile, PHOTO_IMAGE_DIR, PHOTO_IMAGE_PREFIX);
+        String imageUrl = fileOperations.storeImage(imageFile, PHOTO_IMAGE_DIR, PHOTO_IMAGE_PREFIX);
         
         // 2. Create photo entity
         Photo photo = Photo.builder()
@@ -119,11 +117,8 @@ public class PhotoService {
         Photo photo = photoRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("사진 자료를 찾을 수 없습니다."));
         
-        // Delete image file
-        fileStorageService.deleteFile(photo.getImageUrl());
-        
-        // Delete photo entity
-        photoRepository.deleteById(id);
+        photoRepository.delete(photo);
+        fileOperations.deleteAfterCommit(photo.getImageUrl());
         log.info("Photo deleted: id={}", id);
     }
 }

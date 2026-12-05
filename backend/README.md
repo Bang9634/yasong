@@ -50,6 +50,15 @@ GRANT ALL PRIVILEGES ON yasongmuseum.* TO 'yasongmuseum'@'localhost';
 
 통계 기능의 선택 설정은 `google.analytics.property-id`, `google.analytics.credentials-path`입니다. 운영에서는 각각 `GA_PROPERTY_ID`, `GA_CREDENTIALS_PATH`에 대응합니다. [Google Analytics 설정 안내](GOOGLE_ANALYTICS_SETUP.md)를 참고하고 자격증명 JSON은 저장소 밖에 둡니다.
 
+## 업로드 파일 정리
+
+이미지·첨부의 저장, 교체, 삭제는 DB 트랜잭션 결과에 맞춰 파일을 정리합니다. 새 파일은 롤백되면 지우고, 이전 파일은 커밋된 뒤 다른 데이터나 본문이 참조하지 않을 때만 지웁니다. 삭제 예정 파일은 같은 트랜잭션에서 `pending_file_deletions` 테이블에 기록됩니다. 삭제에 실패하거나 커밋 직후 서버가 중단되면 기록이 남고, 주기 작업이 다시 시도합니다.
+
+- `file.cleanup.retry-interval` (기본 `PT5M`): 재시도 작업 실행 주기. 행별 대기 시간은 실패할 때마다 1분부터 두 배씩 늘어나 최대 6시간입니다.
+- `file.cleanup.scheduler-enabled` (기본 `true`): 재시도 작업 사용 여부.
+- 10회 실패한 행은 더 이상 시도하지 않고 남겨 둡니다. `attempts`가 10인 행이 있으면 해당 경로의 권한과 상태를 확인합니다.
+- 공지 본문 편집기로 올린 이미지는 저장 시점에 연결된 레코드가 없으므로 이 정리 대상이 아닙니다.
+
 ## 최초 관리자 준비
 
 새 DB의 스키마를 준비한 뒤 서버 터미널에서 관리자 초기화 명령을 실행합니다. 계정 정보는 대화형으로 입력하며, 비밀번호는 기존 로그인과 같은 BCrypt 설정으로 저장합니다. 기존 ADMIN이 있으면 생성하지 않고 기존 계정을 보존합니다. [최초 관리자 생성 절차](../deployment/guides/production.md#최초-관리자-생성)를 참고하세요.

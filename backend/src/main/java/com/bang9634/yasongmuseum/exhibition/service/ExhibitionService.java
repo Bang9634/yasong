@@ -1,7 +1,6 @@
 package com.bang9634.yasongmuseum.exhibition.service;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
-import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.exhibition.dto.CreateExhibitionRequest;
 import com.bang9634.yasongmuseum.exhibition.dto.ExhibitionResponse;
@@ -27,7 +26,6 @@ import java.time.LocalDateTime;
 public class ExhibitionService {
 
     private final ExhibitionRepository exhibitionRepository;
-    private final FileStorageService fileStorageService;
     private final TransactionalFileOperations fileOperations;
 
     private static final String EXHIBITION_IMAGE_DIR = "exhibitions";
@@ -60,7 +58,7 @@ public class ExhibitionService {
     @Transactional
     public ExhibitionResponse createExhibition(CreateExhibitionRequest request, MultipartFile imageFile) {
         // 1. Upload image
-        String imageUrl = fileStorageService.saveFile(imageFile, EXHIBITION_IMAGE_DIR, EXHIBITION_IMAGE_PREFIX);
+        String imageUrl = fileOperations.storeImage(imageFile, EXHIBITION_IMAGE_DIR, EXHIBITION_IMAGE_PREFIX);
 
         // 2. Create exhibition entity
         Exhibition exhibition = Exhibition.builder()
@@ -116,11 +114,8 @@ public class ExhibitionService {
         Exhibition exhibition = exhibitionRepository.findById(id)
                 .orElseThrow(() -> new ExhibitionNotFoundException(id));
 
-        // Delete image file
-        fileStorageService.deleteFile(exhibition.getImageUrl());
-
-        // Delete entity
         exhibitionRepository.delete(exhibition);
+        fileOperations.deleteAfterCommit(exhibition.getImageUrl());
 
         log.info("Exhibition deleted: id={}, title={}", id, exhibition.getTitle());
     }

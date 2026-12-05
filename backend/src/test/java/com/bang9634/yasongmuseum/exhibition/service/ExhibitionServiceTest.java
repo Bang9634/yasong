@@ -16,7 +16,6 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.mock.web.MockMultipartFile;
 
-import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.exhibition.dto.CreateExhibitionRequest;
 import com.bang9634.yasongmuseum.exhibition.dto.UpdateExhibitionRequest;
@@ -29,16 +28,14 @@ class ExhibitionServiceTest {
     private static final LocalDateTime END = START.plusDays(10);
 
     private ExhibitionRepository repository;
-    private FileStorageService storage;
     private TransactionalFileOperations fileOperations;
     private ExhibitionService service;
 
     @BeforeEach
     void setUp() {
         repository = mock(ExhibitionRepository.class);
-        storage = mock(FileStorageService.class);
         fileOperations = mock(TransactionalFileOperations.class);
-        service = new ExhibitionService(repository, storage, fileOperations);
+        service = new ExhibitionService(repository, fileOperations);
     }
 
     @ParameterizedTest
@@ -46,7 +43,7 @@ class ExhibitionServiceTest {
     void creationPersistsAndReturnsEachExhibitionType(ExhibitionType type) {
         var image = new MockMultipartFile("image", "poster.webp", "image/webp", new byte[] {1});
         var request = new CreateExhibitionRequest("전시", "장소", "설명", type, START, END);
-        when(storage.saveFile(image, "exhibitions", "exhibition-"))
+        when(fileOperations.storeImage(image, "exhibitions", "exhibition-"))
             .thenReturn("/uploads/exhibitions/poster.webp");
         when(repository.save(any(Exhibition.class))).thenAnswer(invocation -> {
             Exhibition saved = invocation.getArgument(0);
@@ -73,7 +70,7 @@ class ExhibitionServiceTest {
         assertEquals(ExhibitionType.GENERAL, existing.getType());
         assertEquals(ExhibitionType.GENERAL, response.getType());
         assertEquals("/uploads/exhibitions/existing.webp", response.getImageUrl());
-        verifyNoInteractions(storage, fileOperations);
+        verifyNoInteractions(fileOperations);
     }
 
     @Test

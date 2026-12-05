@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.exception.ResourceNotFoundException;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.contest.dto.ContestAttachmentResponse;
 import com.bang9634.yasongmuseum.contest.dto.ContestResponse;
 import com.bang9634.yasongmuseum.contest.dto.CreateContestRequest;
@@ -34,6 +35,7 @@ public class ContestService {
     private final ContestRepository contestRepository;
     private final ContestAttachmentRepository contestAttachmentRepository;
     private final FileStorageService fileStorageService;
+    private final TransactionalFileOperations fileOperations;
 
     /**
      * Get contests with pagination and filters
@@ -89,12 +91,14 @@ public class ContestService {
      */
     @Transactional
     public ContestResponse updateContest(Long id, UpdateContestRequest request, MultipartFile imageFile) {
-        Contest contest = contestRepository.findById(id)
+        Contest contest = contestRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("공모전을 찾을 수 없습니다."));
         
-        // Update image if new file is provided
+        // Replace the representative image; the previous file is removed only after commit.
+        // Attachments are separate records and are not touched here.
         if (imageFile != null && !imageFile.isEmpty()) {
-            String newImageUrl = fileStorageService.saveFile(imageFile, "contests", "contest-");
+            String newImageUrl = fileOperations.replaceImage(
+                    contest.getImageUrl(), imageFile, "contests", "contest-");
             contest.setImageUrl(newImageUrl);
         }
         
@@ -111,24 +115,19 @@ public class ContestService {
     }
 
     /**
-     * Delete contest and its attachments
-     * 
-     * Note: Attachments are automatically deleted via CASCADE.ALL
-     * File cleanup is handled by FileStorageService if needed
+     * Delete contest, its representative image and its attachments.
+     *
+     * Attachment rows are removed by CASCADE. Physical files are removed only after
+     * the deletion commits, so a failed deletion keeps every file the data still uses.
      */
     @Transactional
     public void deleteContest(Long id) {
-        Contest contest = contestRepository.findById(id)
+        Contest contest = contestRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("공모전을 찾을 수 없습니다."));
         
-        // Cleanup attachment files
-        contest.getAttachments().forEach(attachment -> {
-            try {
-                fileStorageService.deleteFile(attachment.getFileUrl());
-            } catch (Exception e) {
-                log.warn("Failed to delete attachment file: {}", attachment.getFileUrl(), e);
-            }
-        });
+        fileOperations.deleteAfterCommit(contest.getImageUrl());
+        contest.getAttachments().forEach(attachment ->
+                fileOperations.deleteAfterCommit(attachment.getFileUrl()));
         
         contestRepository.delete(contest);
         log.info("Contest deleted: id={}", id);

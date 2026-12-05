@@ -2,9 +2,11 @@ package com.bang9634.yasongmuseum.common.service;
 
 import java.sql.PreparedStatement;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Component;
@@ -18,9 +20,13 @@ import lombok.extern.slf4j.Slf4j;
  * Durable queue of files to remove after committed changes.
  *
  * <p>A row is written in the same transaction as the change that stops using the file, so it
- * disappears on rollback and survives a crash after commit. Each row is processed in its own
- * transaction under {@code FOR UPDATE SKIP LOCKED}, so the immediate attempt after commit and
- * the retry job never handle the same row at once. Removing a file that is already gone counts
+ * disappears on rollback and survives a crash after commit. Rows become due only after
+ * {@code file.cleanup.delete-delay}, and references are checked again at that point. The delay lets
+ * changes that add a reference to the same file (for example a notice or the biography JSON saved
+ * right after an image upload) commit before the file is judged unused.
+ *
+ * <p>Each row is processed in its own transaction under {@code FOR UPDATE SKIP LOCKED}, so
+ * concurrent workers never handle the same row at once. Removing a file that is already gone counts
  * as success, which keeps repeated processing harmless.
  */
 @Component
@@ -35,25 +41,32 @@ public class PendingFileDeletions {
     private final FileStorageService storage;
     private final UploadReferenceChecker references;
     private final TransactionTemplate separateTransaction;
+    private final long deleteDelaySeconds;
 
     public PendingFileDeletions(JdbcTemplate jdbc, FileStorageService storage,
-            UploadReferenceChecker references, PlatformTransactionManager transactionManager) {
+            UploadReferenceChecker references, PlatformTransactionManager transactionManager,
+            @Value("${file.cleanup.delete-delay:PT10M}") Duration deleteDelay) {
+        if (deleteDelay.isNegative()) {
+            throw new IllegalArgumentException("file.cleanup.delete-delay must not be negative");
+        }
         this.jdbc = jdbc;
         this.storage = storage;
         this.references = references;
+        this.deleteDelaySeconds = deleteDelay.toSeconds();
         this.separateTransaction = new TransactionTemplate(transactionManager);
         this.separateTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    /** Records a deletion as part of the current transaction and returns its id. */
+    /** Records a deletion as part of the current transaction, due after the delete delay, and returns its id. */
     public long schedule(String url) {
         var keys = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             PreparedStatement statement = connection.prepareStatement("""
                 INSERT INTO pending_file_deletions (file_url, attempts, next_attempt_at, created_at)
-                VALUES (?, 0, NOW(), NOW())
+                VALUES (?, 0, NOW() + INTERVAL ? SECOND, NOW())
                 """, Statement.RETURN_GENERATED_KEYS);
             statement.setString(1, url);
+            statement.setLong(2, deleteDelaySeconds);
             return statement;
         }, keys);
         return keys.getKey().longValue();
@@ -99,7 +112,7 @@ public class PendingFileDeletions {
     private void attempt(long id, String url, int attempts) {
         boolean referenced;
         try {
-            referenced = references.isReferenced(url);
+            referenced = references.isReferencedInCurrentTransaction(url);
         } catch (RuntimeException e) {
             recordFailure(id, url, attempts + 1, "reference check failed");
             return;

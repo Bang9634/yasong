@@ -96,11 +96,17 @@ class FileCleanupIntegrationTest {
     }
 
     @Test
-    void committedDeletionRemovesTheFileAndLeavesNoQueuedRow() {
+    void committedDeletionRemovesTheFileOnceDueAndLeavesNoQueuedRow() {
         String url = seedFile("exhibitions");
         Long id = seedExhibition(url);
 
         exhibitions.deleteExhibition(id);
+        pending.processDue();
+        assertTrue(Files.exists(path(url)), "Not deleted before the delete delay has passed");
+        assertEquals(1, queued(url).size());
+
+        makeDue(url);
+        pending.processDue();
 
         assertFalse(Files.exists(path(url)));
         assertTrue(queued(url).isEmpty());
@@ -127,6 +133,8 @@ class FileCleanupIntegrationTest {
         Long id = seedExhibition(url);
 
         exhibitions.deleteExhibition(id);
+        makeDue(url);
+        pending.processDue();
 
         Map<String, Object> row = queued(url).getFirst();
         assertEquals(1, ((Number) row.get("attempts")).intValue());
@@ -153,6 +161,8 @@ class FileCleanupIntegrationTest {
             pending.schedule(orphaned);
             pending.schedule(stillUsed);
         });
+        makeDue(orphaned);
+        makeDue(stillUsed);
 
         pending.processDue();
 
@@ -199,6 +209,7 @@ class FileCleanupIntegrationTest {
         transactions.executeWithoutResult(status -> pending.schedule(url));
         jdbc.update("UPDATE pending_file_deletions SET attempts = ? WHERE file_url = ?",
             PendingFileDeletions.MAX_ATTEMPTS - 1, url);
+        makeDue(url);
 
         pending.processDue();
         assertEquals(PendingFileDeletions.MAX_ATTEMPTS, ((Number) queued(url).getFirst().get("attempts")).intValue());

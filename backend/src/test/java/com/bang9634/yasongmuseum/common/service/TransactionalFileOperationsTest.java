@@ -42,15 +42,14 @@ class TransactionalFileOperationsTest {
     }
 
     @Test
-    void committedReplacementQueuesThePreviousFileInTheTransactionAndProcessesItAfterCommit() {
+    void committedReplacementOnlyQueuesThePreviousFileForTheScheduler() {
         begin();
         assertEquals(NEW_URL, operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-"));
         verify(pending).schedule(OLD_URL);
-        verify(pending, never()).process(anyLong());
 
         complete(TransactionSynchronization.STATUS_COMMITTED);
 
-        verify(pending).process(7L);
+        verify(pending, never()).process(anyLong());
         verify(storage, never()).deleteIfPresent(anyString());
     }
 
@@ -85,22 +84,13 @@ class TransactionalFileOperationsTest {
     }
 
     @Test
-    void unknownOutcomeRemovesNothingAndLeavesTheQueuedRowToTheRetryJob() {
+    void unknownOutcomeRemovesNothing() {
         begin();
         operations.replaceImage(OLD_URL, IMAGE, "exhibitions", "exhibition-");
         complete(TransactionSynchronization.STATUS_UNKNOWN);
 
         verify(storage, never()).deleteIfPresent(anyString());
         verify(pending, never()).process(anyLong());
-    }
-
-    @Test
-    void failureWhileProcessingAfterCommitDoesNotEscapeTheCallback() {
-        doThrow(new IllegalStateException("database unavailable")).when(pending).process(7L);
-        begin();
-        operations.deleteAfterCommit(OLD_URL);
-
-        assertDoesNotThrow(() -> complete(TransactionSynchronization.STATUS_COMMITTED));
     }
 
     @Test

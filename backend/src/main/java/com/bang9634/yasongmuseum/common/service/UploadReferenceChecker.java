@@ -15,8 +15,6 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>Uploads normally get unique names, but a URL can also be copied into another record or into
  * rich-text content. A file is only deleted when no column that can hold an upload URL refers to it.
- * The check runs in its own read-only transaction so it sees committed data even when called from
- * a transaction completion callback.
  */
 @Component
 public class UploadReferenceChecker {
@@ -29,11 +27,14 @@ public class UploadReferenceChecker {
         "contests.image_url",
         "souvenirs.image_url",
         "notice_attachments.file_url",
-        "contest_attachments.file_url",
-        "website_settings.setting_value");
+        "contest_attachments.file_url");
 
-    /** Text columns that may embed an upload URL inside HTML or prose. */
+    /**
+     * Columns that may embed an upload URL inside HTML, JSON or prose. Site settings hold both
+     * single image URLs and JSON such as the biography sections, so they are matched by substring.
+     */
     private static final List<String> TEXT_COLUMNS = List.of(
+        "website_settings.setting_value",
         "notices.content",
         "legal_terms.content",
         "update_logs.content",
@@ -55,13 +56,19 @@ public class UploadReferenceChecker {
         this.separateReadOnly.setReadOnly(true);
     }
 
-    /** Returns true when any committed record still refers to the given upload URL. */
+    /** Returns true when any committed record still refers to the given upload URL, using its own read-only transaction. */
     public boolean isReferenced(String url) {
+        return Boolean.TRUE.equals(separateReadOnly.execute(status -> isReferencedInCurrentTransaction(url)));
+    }
+
+    /**
+     * Same check on the caller's connection and transaction, so a caller that already runs in its own
+     * transaction does not hold a second pooled connection while waiting for a third.
+     */
+    public boolean isReferencedInCurrentTransaction(String url) {
         Object[] arguments = new Object[EXACT_COLUMNS.size() + TEXT_COLUMNS.size()];
         Arrays.fill(arguments, url);
-        Boolean referenced = separateReadOnly.execute(status ->
-            jdbc.queryForObject(QUERY, Boolean.class, arguments));
-        return Boolean.TRUE.equals(referenced);
+        return Boolean.TRUE.equals(jdbc.queryForObject(QUERY, Boolean.class, arguments));
     }
 
     private static String buildQuery() {

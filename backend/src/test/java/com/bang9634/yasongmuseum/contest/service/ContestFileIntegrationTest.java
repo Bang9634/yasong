@@ -25,13 +25,14 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.bang9634.yasongmuseum.common.service.PendingFileDeletions;
 import com.bang9634.yasongmuseum.contest.dto.UpdateContestRequest;
 import com.bang9634.yasongmuseum.contest.entity.Contest;
 import com.bang9634.yasongmuseum.contest.entity.ContestAttachment;
 import com.bang9634.yasongmuseum.contest.repository.ContestRepository;
 
 /** Verifies contest image and attachment files against real MySQL commits and rollbacks. */
-@SpringBootTest(properties = "spring.profiles.active=prod")
+@SpringBootTest(properties = {"spring.profiles.active=prod", "file.cleanup.scheduler-enabled=false"})
 @EnabledIfEnvironmentVariable(named = "FILE_INTEGRATION_TESTS", matches = "true")
 class ContestFileIntegrationTest {
     private static final Path UPLOADS = createUploadDirectory();
@@ -39,6 +40,7 @@ class ContestFileIntegrationTest {
 
     @Autowired ContestService contests;
     @Autowired ContestRepository contestRepository;
+    @Autowired PendingFileDeletions pending;
     @Autowired TransactionTemplate transactions;
     @Autowired JdbcTemplate jdbc;
 
@@ -65,6 +67,7 @@ class ContestFileIntegrationTest {
         jdbc.update("DELETE FROM contests WHERE title LIKE 'file-test-%'");
         jdbc.update("DELETE FROM exhibitions WHERE title LIKE 'file-test-%'");
         jdbc.update("DELETE FROM update_logs WHERE title LIKE 'file-test-%'");
+        jdbc.update("DELETE FROM pending_file_deletions");
     }
 
     @Test
@@ -80,6 +83,7 @@ class ContestFileIntegrationTest {
         });
 
         assertEquals(newUrl, contestImage(id));
+        flushDeletions();
         assertEquals(sorted(newUrl, attachmentUrl), files());
     }
 
@@ -111,6 +115,7 @@ class ContestFileIntegrationTest {
 
         assertFalse(contestRepository.existsById(id));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM contest_attachments WHERE contest_id = ?", Integer.class, id));
+        flushDeletions();
         assertEquals(sorted(unrelatedUrl), files());
     }
 
@@ -146,8 +151,15 @@ class ContestFileIntegrationTest {
 
         String newUrl = contests.updateContest(replaced, request("file-test-updated"), image()).getImageUrl();
         contests.deleteContest(deleted);
+        flushDeletions();
 
         assertEquals(sorted(sharedWithExhibition, embeddedInText, newUrl), files());
+    }
+
+    /** Makes every queued deletion due and runs the job the scheduler would run. */
+    private void flushDeletions() {
+        jdbc.update("UPDATE pending_file_deletions SET next_attempt_at = NOW() - INTERVAL 1 SECOND");
+        pending.processDue();
     }
 
     private Long seedContest(String imageUrl, String... attachmentUrls) {

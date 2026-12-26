@@ -1,5 +1,8 @@
 package com.bang9634.yasongmuseum.photo.controller;
 
+import com.bang9634.yasongmuseum.common.validation.Pagination;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,8 +38,11 @@ public class PhotoController {
      */
     @GetMapping
     public ResponseEntity<PagedResponse<PhotoSummaryResponse>> getPhotos(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "12") int limit,
+            @RequestParam(defaultValue = "1")
+            @Min(value = Pagination.MIN_PAGE, message = Pagination.PAGE_MESSAGE) int page,
+            @RequestParam(defaultValue = "12")
+            @Min(value = Pagination.MIN_LIMIT, message = Pagination.MIN_LIMIT_MESSAGE)
+            @Max(value = Pagination.MAX_LIMIT, message = Pagination.MAX_LIMIT_MESSAGE) int limit,
             @RequestParam(required = false) String search
     ) {
         PagedResponse<PhotoSummaryResponse> response = photoService.getPhotos(page, limit, search);

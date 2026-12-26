@@ -1,5 +1,8 @@
 package com.bang9634.yasongmuseum.collection.controller;
 
+import com.bang9634.yasongmuseum.common.validation.Pagination;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import com.bang9634.yasongmuseum.collection.dto.CollectionResponse;
 import com.bang9634.yasongmuseum.collection.service.CollectionService;
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
@@ -14,6 +17,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class CollectionController {
 
+    private static final long MIN_RANDOM_COUNT = 1;
+    private static final long MAX_RANDOM_COUNT = 20;
+
     private final CollectionService collectionService;
 
     /**
@@ -21,8 +27,11 @@ public class CollectionController {
      */
     @GetMapping
     public ResponseEntity<PagedResponse<CollectionResponse>> getCollections(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int limit,
+            @RequestParam(defaultValue = "1")
+            @Min(value = Pagination.MIN_PAGE, message = Pagination.PAGE_MESSAGE) int page,
+            @RequestParam(defaultValue = "10")
+            @Min(value = Pagination.MIN_LIMIT, message = Pagination.MIN_LIMIT_MESSAGE)
+            @Max(value = Pagination.MAX_LIMIT, message = Pagination.MAX_LIMIT_MESSAGE) int limit,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String yearFrom,
             @RequestParam(required = false) String yearTo
@@ -35,18 +44,16 @@ public class CollectionController {
      * Get random collections (Public API)
      * For "Other Works" recommendation section
      * 
-     * @param count Number of random collections (default: 5, max: 20)
+     * @param count Number of random collections (default: 5, range: 1-20)
      * @param exclude Optional collection ID to exclude (e.g., currently viewing)
      */
     @GetMapping("/random")
     public ResponseEntity<List<CollectionResponse>> getRandomCollections(
-            @RequestParam(defaultValue = "5") int count,
+            @RequestParam(defaultValue = "5")
+            @Min(value = MIN_RANDOM_COUNT, message = "count는 {value} 이상이어야 합니다.")
+            @Max(value = MAX_RANDOM_COUNT, message = "count는 {value} 이하여야 합니다.") int count,
             @RequestParam(required = false) Long exclude
     ) {
-        // Limit max count to prevent abuse
-        if (count > 20) {
-            count = 20;
-        }
         List<CollectionResponse> collections = collectionService.getRandomCollections(count, exclude);
         return ResponseEntity.ok(collections);
     }

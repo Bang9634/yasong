@@ -1,5 +1,8 @@
 package com.bang9634.yasongmuseum.updatelog.controller;
 
+import com.bang9634.yasongmuseum.common.validation.Pagination;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -33,8 +36,11 @@ public class UpdateLogController {
      */
     @GetMapping
     public ResponseEntity<PagedResponse<UpdateLogResponse>> getUpdateLogs(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int limit
+            @RequestParam(defaultValue = "1")
+            @Min(value = Pagination.MIN_PAGE, message = Pagination.PAGE_MESSAGE) int page,
+            @RequestParam(defaultValue = "10")
+            @Min(value = Pagination.MIN_LIMIT, message = Pagination.MIN_LIMIT_MESSAGE)
+            @Max(value = Pagination.MAX_LIMIT, message = Pagination.MAX_LIMIT_MESSAGE) int limit
     ) {
         PagedResponse<UpdateLogResponse> response = updateLogService.getUpdateLogs(page, limit);
         return ResponseEntity.ok(response);

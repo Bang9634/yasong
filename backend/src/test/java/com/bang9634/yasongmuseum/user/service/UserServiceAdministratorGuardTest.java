@@ -16,7 +16,9 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import com.bang9634.yasongmuseum.user.dto.DeleteUserRequest;
 import com.bang9634.yasongmuseum.user.entity.User;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
+import com.bang9634.yasongmuseum.user.exception.InvalidPasswordException;
 import com.bang9634.yasongmuseum.user.exception.LastAdministratorException;
+import com.bang9634.yasongmuseum.user.exception.UserNotFoundException;
 import com.bang9634.yasongmuseum.user.repository.UserRepository;
 
 class UserServiceAdministratorGuardTest {
@@ -115,6 +117,7 @@ class UserServiceAdministratorGuardTest {
         User admin = user(1L, "admin-one", UserRole.ADMIN);
         when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
         when(repository.findByUsername("admin-one")).thenReturn(Optional.of(admin));
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(admin));
         when(encoder.matches("correct-password", "hash")).thenReturn(true);
 
         assertThrows(LastAdministratorException.class,
@@ -128,10 +131,56 @@ class UserServiceAdministratorGuardTest {
         User member = user(2L, "member", UserRole.USER);
         when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
         when(repository.findByUsername("member")).thenReturn(Optional.of(member));
+        when(repository.findByIdForUpdate(2L)).thenReturn(Optional.of(member));
         when(encoder.matches("correct-password", "hash")).thenReturn(true);
 
         service.deleteUserByUsername("member", deleteRequest("correct-password"));
         verify(repository).delete(member);
+    }
+
+    @Test
+    void aWrongPasswordIsRejectedWithoutTakingTheAdministratorLock() {
+        User admin = user(1L, "admin-one", UserRole.ADMIN);
+        when(repository.findByUsername("admin-one")).thenReturn(Optional.of(admin));
+        when(encoder.matches("wrong-password", "hash")).thenReturn(false);
+
+        assertThrows(InvalidPasswordException.class,
+            () -> service.deleteUserByUsername("admin-one", deleteRequest("wrong-password")));
+        verify(repository, never()).findAllByRoleForUpdate(any());
+        verify(repository, never()).delete(any());
+    }
+
+    @Test
+    void selfDeletionChecksThePasswordBeforeLockingAndRereadsTheAccountUnderTheLock() {
+        User admin = user(1L, "admin-one", UserRole.ADMIN);
+        User member = user(2L, "member", UserRole.USER);
+        when(repository.findByUsername("member")).thenReturn(Optional.of(member));
+        when(encoder.matches("correct-password", "hash")).thenReturn(true);
+        when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
+        when(repository.findByIdForUpdate(2L)).thenReturn(Optional.of(member));
+
+        service.deleteUserByUsername("member", deleteRequest("correct-password"));
+
+        InOrder order = inOrder(repository, encoder);
+        order.verify(repository).findByUsername("member");
+        order.verify(encoder).matches("correct-password", "hash");
+        order.verify(repository).findAllByRoleForUpdate(UserRole.ADMIN);
+        order.verify(repository).findByIdForUpdate(2L);
+        order.verify(repository).delete(member);
+    }
+
+    @Test
+    void selfDeletionOfAnAccountRemovedConcurrentlyReportsNotFound() {
+        User admin = user(1L, "admin-one", UserRole.ADMIN);
+        User member = user(2L, "member", UserRole.USER);
+        when(repository.findByUsername("member")).thenReturn(Optional.of(member));
+        when(encoder.matches("correct-password", "hash")).thenReturn(true);
+        when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
+        when(repository.findByIdForUpdate(2L)).thenReturn(Optional.empty());
+
+        assertThrows(UserNotFoundException.class,
+            () -> service.deleteUserByUsername("member", deleteRequest("correct-password")));
+        verify(repository, never()).delete(any());
     }
 
     private static DeleteUserRequest deleteRequest(String password) {

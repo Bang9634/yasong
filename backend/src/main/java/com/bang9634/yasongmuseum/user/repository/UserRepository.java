@@ -29,4 +29,9 @@ public interface UserRepository extends JpaRepository<User, Long>{
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM User u WHERE u.role = :role ORDER BY u.id")
     List<User> findAllByRoleForUpdate(@Param("role") UserRole role);
+
+    /** Locking read of one account; empty if it no longer exists in committed data. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.id = :id")
+    Optional<User> findByIdForUpdate(@Param("id") Long id);
 }

@@ -72,16 +72,21 @@ public class UserService {
     @Transactional
     public void deleteUserByUsername(String username, DeleteUserRequest request) {
         log.info("Deleting user by username: {}", username);
-        List<User> administrators = lockAdministrators();
 
         User user = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
+        // Verify the password before taking the administrator lock so failed attempts never hold it.
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
             log.error("Password does not match for user: {}", username);
             throw new InvalidPasswordException("비밀번호가 일치하지 않습니다.");
         }
 
+        List<User> administrators = lockAdministrators();
+        // Re-read under lock: the account may have been deleted by another transaction meanwhile.
+        if (userRepository.findByIdForUpdate(user.getId()).isEmpty()) {
+            throw new UserNotFoundException("사용자를 찾을 수 없습니다.");
+        }
         ensureAnotherAdministratorRemains(administrators, user);
         userRepository.delete(user);
         log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=true",

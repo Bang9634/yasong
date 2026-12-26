@@ -26,6 +26,7 @@ import com.bang9634.yasongmuseum.user.dto.DeleteUserRequest;
 import com.bang9634.yasongmuseum.user.entity.User;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 import com.bang9634.yasongmuseum.user.exception.LastAdministratorException;
+import com.bang9634.yasongmuseum.user.exception.UserNotFoundException;
 import com.bang9634.yasongmuseum.user.repository.UserRepository;
 
 /** Verifies that at least one administrator is kept, including under concurrent requests, on real MySQL. */
@@ -111,6 +112,38 @@ class AdministratorGuardIntegrationTest {
 
         assertEquals(1, adminCount());
         assertEquals(UserRole.ADMIN, users.findById(first.getId()).orElseThrow().getRole());
+    }
+
+    @Test
+    void selfDeletionWaitingOnAConcurrentDeletionReportsNotFound() throws Exception {
+        save(UserRole.ADMIN, "admin-password");
+        User member = save(UserRole.USER, "member-password");
+        CountDownLatch adminDeleted = new CountDownLatch(1);
+        CountDownLatch releaseAdmin = new CountDownLatch(1);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            Future<?> adminRequest = executor.submit(() -> transactions.executeWithoutResult(status -> {
+                service.deleteUserById(member.getId());
+                adminDeleted.countDown();
+                await(releaseAdmin);
+            }));
+            try {
+                assertTrue(adminDeleted.await(10, TimeUnit.SECONDS));
+                Future<?> selfRequest = executor.submit(
+                    () -> service.deleteUserByUsername(member.getUsername(), deleteRequest("member-password")));
+                assertThrows(TimeoutException.class, () -> selfRequest.get(1, TimeUnit.SECONDS),
+                    "Self-deletion must wait for the administrator lock after verifying the password.");
+                releaseAdmin.countDown();
+                adminRequest.get(10, TimeUnit.SECONDS);
+                var error = assertThrows(ExecutionException.class, () -> selfRequest.get(10, TimeUnit.SECONDS));
+                assertInstanceOf(UserNotFoundException.class, error.getCause());
+            } finally {
+                releaseAdmin.countDown();
+            }
+        }
+
+        assertTrue(users.findById(member.getId()).isEmpty());
+        assertEquals(1, adminCount());
     }
 
     @Test

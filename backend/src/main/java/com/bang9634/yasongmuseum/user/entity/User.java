@@ -35,6 +35,14 @@ public class User {
     @Column(nullable = false, length = 20)
     private UserRole role = UserRole.USER;
 
+    /**
+     * Must match the value embedded in an access token for that token to be accepted.
+     * Only changed through {@code UserRepository#incrementTokenVersion} so that concurrent
+     * updates cannot overwrite each other's increments.
+     */
+    @Column(name = "token_version", nullable = false, updatable = false)
+    private int tokenVersion = 0;
+
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;
 

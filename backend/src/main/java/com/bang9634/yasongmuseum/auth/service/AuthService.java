@@ -109,7 +109,8 @@ public class AuthService {
             String token = jwtTokenProvider.createToken(
                 user.getUsername(), 
                 user.getId(),
-                user.getRole()
+                user.getRole(),
+                user.getTokenVersion()
             );
             
             log.info("User logged in successfully: {}", user.getUsername());

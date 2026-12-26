@@ -96,6 +96,7 @@ public class UserService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+        userRepository.incrementTokenVersion(user.getId());
 
         log.info("Password changed successfully: {}", username);
     }
@@ -118,6 +119,7 @@ public class UserService {
         
         user.setRole(newRole);
         userRepository.save(user);
+        userRepository.incrementTokenVersion(user.getId());
 
         log.info("User role updated successfully: {} - {}", user.getUsername(), newRole);
         return UserResponse.from(user);

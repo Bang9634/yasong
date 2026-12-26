@@ -60,34 +60,57 @@ export function AttachmentList({
         {title} ({attachments.length})
       </h3>
       <div className="space-y-2">
-        {attachments.map((attachment) => (
-          <a
-            key={attachment.id}
-            href={getFullImageUrl(attachment.downloadUrl)}
-            download={attachment.fileName}
-            onClick={authenticated ? (event) => {
-              event.preventDefault();
-              downloadFile(getFullImageUrl(attachment.downloadUrl), attachment.fileName, { withAuth: true })
-                .catch(() => alert('첨부파일을 내려받지 못했습니다.'));
-            } : undefined}
-            className={`w-full flex items-center justify-between p-3 ${themeClasses.itemBg} border rounded-lg transition-colors group cursor-pointer`}
-          >
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-              <FileText className={`w-5 h-5 ${themeClasses.iconColor} flex-shrink-0`} />
-              <div className="flex-1 min-w-0 text-left">
-                <p className={`text-sm font-medium ${themeClasses.fileNameText} truncate`}>
-                  {attachment.fileName}
-                </p>
-                <p className={`text-xs ${themeClasses.fileSizeText}`}>
-                  {formatFileSize(attachment.fileSize)}
-                </p>
+        {attachments.map((attachment) => {
+          const itemClassName = `w-full flex items-center justify-between p-3 ${themeClasses.itemBg} border rounded-lg transition-colors group cursor-pointer`;
+          const content = (
+            <>
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <FileText className={`w-5 h-5 ${themeClasses.iconColor} flex-shrink-0`} />
+                <div className="flex-1 min-w-0 text-left">
+                  <p className={`text-sm font-medium ${themeClasses.fileNameText} truncate`}>
+                    {attachment.fileName}
+                  </p>
+                  <p className={`text-xs ${themeClasses.fileSizeText}`}>
+                    {formatFileSize(attachment.fileSize)}
+                  </p>
+                </div>
               </div>
-            </div>
-            <Download 
-              className={`w-5 h-5 ${themeClasses.iconColor} ${themeClasses.downloadIconHover} flex-shrink-0 transition-colors`} 
-            />
-          </a>
-        ))}
+              <Download
+                aria-hidden="true"
+                className={`w-5 h-5 ${themeClasses.iconColor} ${themeClasses.downloadIconHover} flex-shrink-0 transition-colors`}
+              />
+            </>
+          );
+
+          // 인증 다운로드는 토큰 헤더가 필요하므로 새 탭 등으로 열 수 있는 링크 대신 버튼으로 둔다.
+          if (authenticated) {
+            return (
+              <button
+                key={attachment.id}
+                type="button"
+                aria-label={`${attachment.fileName} 다운로드`}
+                onClick={() => {
+                  downloadFile(getFullImageUrl(attachment.downloadUrl), attachment.fileName, { withAuth: true })
+                    .catch(() => alert('첨부파일을 내려받지 못했습니다.'));
+                }}
+                className={itemClassName}
+              >
+                {content}
+              </button>
+            );
+          }
+
+          return (
+            <a
+              key={attachment.id}
+              href={getFullImageUrl(attachment.downloadUrl)}
+              download={attachment.fileName}
+              className={itemClassName}
+            >
+              {content}
+            </a>
+          );
+        })}
       </div>
     </div>
   );

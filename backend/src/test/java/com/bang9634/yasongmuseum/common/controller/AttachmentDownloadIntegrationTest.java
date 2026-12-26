@@ -15,6 +15,8 @@ import java.sql.Statement;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -26,10 +28,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-import com.bang9634.yasongmuseum.common.security.JwtTokenProvider;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 
 /**
@@ -44,10 +46,13 @@ class AttachmentDownloadIntegrationTest {
     private static final Path UPLOADS = createUploadDirectory();
     private static final String PREFIX = "download-test-";
     private static final byte[] CONTENT = "attachment body".getBytes(StandardCharsets.UTF_8);
+    /** Disposable credential used only for accounts this test creates and removes. */
+    private static final String TEST_PASSWORD = "download-test-only-password";
+    private static final Pattern TOKEN = Pattern.compile("\"token\"\\s*:\\s*\"([^\"]+)\"");
 
     @Value("${local.server.port}") int port;
     @Autowired JdbcTemplate jdbc;
-    @Autowired JwtTokenProvider tokens;
+    @Autowired PasswordEncoder passwordEncoder;
 
     private Long authorId;
     private String fileUrl;
@@ -64,10 +69,7 @@ class AttachmentDownloadIntegrationTest {
 
     @BeforeEach
     void seedAuthorAndFile() throws IOException {
-        String name = PREFIX + UUID.randomUUID().toString().substring(0, 8);
-        authorId = insert("INSERT INTO users (email, username, password, name, role, created_at, updated_at) "
-                + "VALUES (?, ?, 'not-a-real-hash', 'tester', 'MANAGER', NOW(), NOW())",
-            name + "@example.invalid", name);
+        authorId = createUser(UserRole.MANAGER);
         Files.createDirectories(UPLOADS.resolve("notices"));
         String stored = PREFIX + UUID.randomUUID() + ".pdf";
         Files.write(UPLOADS.resolve("notices").resolve(stored), CONTENT);
@@ -79,6 +81,7 @@ class AttachmentDownloadIntegrationTest {
         jdbc.update("DELETE a FROM notice_attachments a JOIN notices n ON a.notice_id = n.id WHERE n.title LIKE ?", PREFIX + "%");
         jdbc.update("DELETE FROM notices WHERE title LIKE ?", PREFIX + "%");
         jdbc.update("DELETE FROM contests WHERE title LIKE ?", PREFIX + "%");
+        jdbc.update("DELETE FROM login_logs WHERE username LIKE ?", PREFIX + "%");
         jdbc.update("DELETE FROM users WHERE username LIKE ?", PREFIX + "%");
     }
 
@@ -157,6 +160,11 @@ class AttachmentDownloadIntegrationTest {
         assertTrue(response.headers().firstValue("Content-Disposition").orElse("").startsWith("attachment;"));
     }
 
+    /**
+     * Contest attachments are removed by the foreign key's ON DELETE CASCADE, so this case
+     * also passes without the controller's parent check. The missing-parent branch itself is
+     * covered by FileDownloadControllerTest#contestAttachmentIsNotServedWhenTheContestIsGone.
+     */
     @Test
     void deletedContestAttachmentRespondsLikeAMissingAttachment() throws Exception {
         long contestId = contest();
@@ -194,8 +202,30 @@ class AttachmentDownloadIntegrationTest {
         return HttpClient.newHttpClient().send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
     }
 
-    private String token(UserRole role) {
-        return tokens.createToken(PREFIX + role.name().toLowerCase(), authorId, role);
+    /** Creates a fresh account with the role and signs in once through the public login API. */
+    private String token(UserRole role) throws Exception {
+        String username = usernameOf(createUser(role));
+        String body = "{\"username\":\"" + username + "\",\"password\":\"" + TEST_PASSWORD + "\"}";
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/login"))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        Matcher matcher = TOKEN.matcher(response.body());
+        assertTrue(matcher.find(), "login response must contain a token");
+        return matcher.group(1);
+    }
+
+    private long createUser(UserRole role) {
+        String name = PREFIX + UUID.randomUUID().toString().substring(0, 8);
+        return insert("INSERT INTO users (email, username, password, name, role, created_at, updated_at) "
+                + "VALUES (?, ?, ?, 'tester', ?, NOW(), NOW())",
+            name + "@example.invalid", name, passwordEncoder.encode(TEST_PASSWORD), role.name());
+    }
+
+    private String usernameOf(long userId) {
+        return jdbc.queryForObject("SELECT username FROM users WHERE id = ?", String.class, userId);
     }
 
     private long noticeAttachment(String status, boolean deleted) {

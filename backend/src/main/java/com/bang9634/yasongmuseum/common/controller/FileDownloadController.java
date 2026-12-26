@@ -15,6 +15,7 @@ import org.springframework.core.io.Resource;
 import org.springframework.core.io.UrlResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -78,8 +79,7 @@ public class FileDownloadController {
             throw new NoticeNotFoundException(ATTACHMENT_NOT_FOUND);
         }
 
-        return serve(attachment.getFileUrl(), attachment.getFileName(),
-                attachment.getContentType(), attachment.getFileSize());
+        return serve(attachment.getFileUrl(), attachment.getFileName(), attachment.getFileSize());
     }
 
     /**
@@ -100,8 +100,7 @@ public class FileDownloadController {
             throw new NoticeNotFoundException(ATTACHMENT_NOT_FOUND);
         }
 
-        return serve(attachment.getFileUrl(), attachment.getFileName(),
-                attachment.getContentType(), attachment.getFileSize());
+        return serve(attachment.getFileUrl(), attachment.getFileName(), attachment.getFileSize());
     }
 
     private static boolean canManageContent(Authentication authentication) {
@@ -113,7 +112,11 @@ public class FileDownloadController {
                 .anyMatch(CONTENT_MANAGER_AUTHORITIES::contains);
     }
 
-    private ResponseEntity<Resource> serve(String fileUrl, String fileName, String contentType, Long fileSize) {
+    /**
+     * The response type is derived from the stored file's extension, not from the type
+     * recorded at upload time; unknown extensions fall back to application/octet-stream.
+     */
+    private ResponseEntity<Resource> serve(String fileUrl, String fileName, Long fileSize) {
         try {
             // Load file as Resource
             Path filePath = storagePaths.resolveUrl(fileUrl);
@@ -134,7 +137,8 @@ public class FileDownloadController {
             log.info("File downloaded successfully: {} (original: {})", fileUrl, fileName);
 
             return ResponseEntity.ok()
-                    .contentType(MediaType.parseMediaType(contentType))
+                    .contentType(MediaTypeFactory.getMediaType(filePath.getFileName().toString())
+                            .orElse(MediaType.APPLICATION_OCTET_STREAM))
                     .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
                     .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(fileSize))
                     .body(resource);

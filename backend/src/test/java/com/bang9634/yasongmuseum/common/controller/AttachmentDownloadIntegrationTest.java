@@ -110,6 +110,30 @@ class AttachmentDownloadIntegrationTest {
     }
 
     @Test
+    void responseTypeFollowsTheStoredFileExtensionNotTheRecordedType() throws Exception {
+        for (String recorded : new String[] {null, "not a type", "text/html"}) {
+            var response = get("/api/files/attachments/" + noticeAttachment("PUBLISHED", false, fileUrl, recorded), null);
+            assertEquals(200, response.statusCode(), String.valueOf(recorded));
+            assertArrayEquals(CONTENT, response.body());
+            assertEquals("application/pdf", response.headers().firstValue("Content-Type").orElse(""), String.valueOf(recorded));
+        }
+    }
+
+    @Test
+    void unknownExtensionIsServedAsOctetStream() throws Exception {
+        String stored = PREFIX + UUID.randomUUID() + ".hwp";
+        Files.write(UPLOADS.resolve("notices").resolve(stored), CONTENT);
+
+        var response = get("/api/files/attachments/"
+            + noticeAttachment("PUBLISHED", false, "/uploads/notices/" + stored, "application/pdf"), null);
+
+        assertEquals(200, response.statusCode());
+        assertArrayEquals(CONTENT, response.body());
+        assertEquals("application/octet-stream", response.headers().firstValue("Content-Type").orElse(""));
+        assertTrue(response.headers().firstValue("Content-Disposition").orElse("").startsWith("attachment;"));
+    }
+
+    @Test
     void hiddenNoticeAttachmentRespondsLikeAMissingAttachment() throws Exception {
         assertNotFoundLikeMissing("/api/files/attachments/" + noticeAttachment("HIDDEN", false), null);
     }
@@ -229,13 +253,17 @@ class AttachmentDownloadIntegrationTest {
     }
 
     private long noticeAttachment(String status, boolean deleted) {
+        return noticeAttachment(status, deleted, fileUrl, "application/pdf");
+    }
+
+    private long noticeAttachment(String status, boolean deleted, String storedUrl, String storedContentType) {
         long noticeId = insert("INSERT INTO notices (title, content, category, is_pinned, view_count, status, author_id, "
                 + "created_at, updated_at, deleted_at) VALUES (?, 'body', 'GENERAL', FALSE, 0, ?, ?, NOW(), NOW(), "
                 + (deleted ? "NOW()" : "NULL") + ")",
             PREFIX + UUID.randomUUID(), status, authorId);
         return insert("INSERT INTO notice_attachments (notice_id, file_name, file_url, file_size, content_type, uploaded_at) "
-                + "VALUES (?, '안내.pdf', ?, ?, 'application/pdf', NOW())",
-            noticeId, fileUrl, (long) CONTENT.length);
+                + "VALUES (?, '안내.pdf', ?, ?, ?, NOW())",
+            noticeId, storedUrl, (long) CONTENT.length, storedContentType);
     }
 
     private long contest() {

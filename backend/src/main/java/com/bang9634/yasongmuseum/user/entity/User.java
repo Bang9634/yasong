@@ -2,6 +2,8 @@ package com.bang9634.yasongmuseum.user.entity;
 
 import java.time.LocalDateTime;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -10,6 +12,9 @@ import lombok.Setter;
 
 @Entity
 @Table(name = "users")
+// Write only modified columns so that concurrent updates of different fields
+// (e.g. a profile edit and a role change) do not overwrite each other.
+@DynamicUpdate
 @Getter @Setter
 @NoArgsConstructor
 @AllArgsConstructor

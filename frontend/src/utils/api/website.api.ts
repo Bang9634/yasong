@@ -1,4 +1,4 @@
-import { apiCall } from './client';
+import { apiCall, authorizedFetch } from './client';
 
 /**
  * 홈페이지 관리 API (ADMIN, MANAGER)
@@ -19,12 +19,8 @@ export const websiteAPI = {
     const formData = new FormData();
     formData.append('image', file);
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${import.meta.env.VITE_API_BASE_URL || ''}/api/management/website/images/${imageType}`, {
+    const response = await authorizedFetch(`${import.meta.env.VITE_API_BASE_URL || ''}/api/management/website/images/${imageType}`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 

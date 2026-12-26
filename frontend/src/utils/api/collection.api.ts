@@ -1,4 +1,4 @@
-import { apiCall, API_BASE_URL } from './client';
+import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
 /**
  * Collection API
@@ -94,12 +94,8 @@ export const collectionAPI = {
     formData.append('data', jsonBlob);
     formData.append('image', imageFile);
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/collections`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/collections`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -132,12 +128,8 @@ export const collectionAPI = {
       formData.append('image', imageFile);
     }
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/collections/${id}`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/collections/${id}`, {
       method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 

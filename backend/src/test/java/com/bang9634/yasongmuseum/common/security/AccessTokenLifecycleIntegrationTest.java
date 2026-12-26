@@ -6,14 +6,20 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,7 +27,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.bang9634.yasongmuseum.user.dto.UpdateUserRequest;
 import com.bang9634.yasongmuseum.user.entity.User;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 import com.bang9634.yasongmuseum.user.repository.UserRepository;
@@ -35,13 +43,18 @@ import io.jsonwebtoken.security.Keys;
 
 /** Issued access tokens follow the current state of the account they were issued for. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@EnabledIfEnvironmentVariable(named = "AUTH_INTEGRATION_TESTS", matches = "true")
 class AccessTokenLifecycleIntegrationTest {
     private static final String PREFIX = "token-test-";
     private static final String PASSWORD = "disposable-password-1";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @DynamicPropertySource
-    static void bindLoopback(DynamicPropertyRegistry properties) {
+    static void requireDisposableDatabase(DynamicPropertyRegistry properties) {
+        String url = System.getenv("DB_URL");
+        if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/(yasongmuseum_ci|yasong_auth_test_[a-zA-Z0-9_]+)(\\?.*)?")) {
+            throw new IllegalStateException("Auth integration tests require a loopback disposable test database.");
+        }
         properties.add("server.address", () -> "127.0.0.1");
     }
 
@@ -56,14 +69,19 @@ class AccessTokenLifecycleIntegrationTest {
     @Autowired PasswordEncoder encoder;
     @Autowired JwtTokenProvider tokens;
     @Autowired DataSource dataSource;
+    @Autowired TransactionTemplate transactions;
 
     private final HttpClient http = HttpClient.newHttpClient();
+    private final List<Long> createdUserIds = new ArrayList<>();
 
     @AfterEach
     void removeFixtures() {
         var jdbc = new JdbcTemplate(dataSource);
-        jdbc.update("DELETE FROM login_logs WHERE username LIKE ?", PREFIX + "%");
-        jdbc.update("DELETE FROM users WHERE username LIKE ?", PREFIX + "%");
+        for (Long id : createdUserIds) {
+            jdbc.update("DELETE FROM login_logs WHERE user_id = ?", id);
+            jdbc.update("DELETE FROM users WHERE id = ?", id);
+        }
+        createdUserIds.clear();
     }
 
     @Test
@@ -77,6 +95,7 @@ class AccessTokenLifecycleIntegrationTest {
 
     @Test
     void aDemotedAdministratorsEarlierTokenNoLongerAuthenticates() throws Exception {
+        createUser(UserRole.ADMIN); // another administrator remains after the demotion
         User admin = createUser(UserRole.ADMIN);
         String earlier = login(admin.getUsername(), PASSWORD);
         assertEquals(200, get("/api/admin/users", earlier));
@@ -111,6 +130,7 @@ class AccessTokenLifecycleIntegrationTest {
 
     @Test
     void aDeletedAccountsTokenIsRejectedEvenIfTheUsernameIsReused() throws Exception {
+        createUser(UserRole.ADMIN); // another administrator remains after the deletion
         User user = createUser(UserRole.ADMIN);
         String earlier = login(user.getUsername(), PASSWORD);
 
@@ -120,6 +140,51 @@ class AccessTokenLifecycleIntegrationTest {
         createUser(UserRole.ADMIN, user.getUsername());
         assertEquals(401, get("/api/users/me", earlier));
         assertEquals(401, get("/api/admin/users", earlier));
+    }
+
+    @Test
+    void reassigningTheSameRoleKeepsIssuedTokensValid() throws Exception {
+        createUser(UserRole.ADMIN);
+        User manager = createUser(UserRole.MANAGER);
+        String token = login(manager.getUsername(), PASSWORD);
+
+        userService.updateUserRole(manager.getId(), UserRole.MANAGER);
+
+        assertEquals(manager.getTokenVersion(), users.findById(manager.getId()).orElseThrow().getTokenVersion());
+        assertEquals(200, get("/api/users/me", token));
+    }
+
+    @Test
+    void aConcurrentProfileEditDoesNotRestoreAnEarlierRole() throws Exception {
+        createUser(UserRole.ADMIN);
+        User admin = createUser(UserRole.ADMIN);
+        var profileLoaded = new CountDownLatch(1);
+        var roleChanged = new CountDownLatch(1);
+        var request = new UpdateUserRequest();
+        request.setName("Edited name");
+        request.setEmail(admin.getEmail());
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var profileEdit = executor.submit(() -> transactions.executeWithoutResult(status -> {
+                users.findById(admin.getId()).orElseThrow(); // read before the role change commits
+                profileLoaded.countDown();
+                try {
+                    assertTrue(roleChanged.await(10, TimeUnit.SECONDS));
+                } catch (InterruptedException error) {
+                    throw new IllegalStateException(error);
+                }
+                userService.updateUserByUsername(admin.getUsername(), request);
+            }));
+            assertTrue(profileLoaded.await(10, TimeUnit.SECONDS));
+            userService.updateUserRole(admin.getId(), UserRole.USER);
+            roleChanged.countDown();
+            profileEdit.get(10, TimeUnit.SECONDS);
+        }
+
+        User stored = users.findById(admin.getId()).orElseThrow();
+        assertEquals(UserRole.USER, stored.getRole());
+        assertEquals("Edited name", stored.getName());
+        assertEquals(admin.getTokenVersion() + 1, stored.getTokenVersion());
     }
 
     @Test
@@ -165,7 +230,9 @@ class AccessTokenLifecycleIntegrationTest {
         user.setName("Token test");
         user.setPassword(encoder.encode(PASSWORD));
         user.setRole(role);
-        return users.saveAndFlush(user);
+        User saved = users.saveAndFlush(user);
+        createdUserIds.add(saved.getId());
+        return saved;
     }
 
     private String login(String username, String password) throws Exception {

@@ -128,6 +128,19 @@ class PaginationParameterValidationTest {
 
     @ParameterizedTest
     @MethodSource("listEndpoints")
+    void acceptsMaximumPageAndRejectsLargerPages(String path, int maxLimit) throws Exception {
+        mockMvc.perform(get(path).param("page", "100000").param("limit", String.valueOf(maxLimit)))
+            .andExpect(status().isOk());
+        for (String page : new String[] {"100001", "21474838", "2147483647"}) {
+            mockMvc.perform(get(path).param("page", page).param("limit", String.valueOf(maxLimit)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Validation Failed"))
+                .andExpect(jsonPath("$.message").value("page는 100000 이하여야 합니다."));
+        }
+    }
+
+    @ParameterizedTest
+    @MethodSource("listEndpoints")
     void rejectsNonNumericPage(String path, int maxLimit) throws Exception {
         mockMvc.perform(get(path).param("page", "abc"))
             .andExpect(status().isBadRequest())

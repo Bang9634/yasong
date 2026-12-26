@@ -40,6 +40,8 @@ class PaginationHttpIntegrationTest {
         assertEquals(200, get("/api/collections").statusCode());
         assertEquals(200, get("/api/collections?page=1&limit=100").statusCode());
         assertEquals(200, get("/api/notices?page=1&limit=1000").statusCode());
+        assertEquals(200, get("/api/notices?page=100000&limit=1000").statusCode());
+        assertEquals(200, get("/api/collections?page=100000&limit=100").statusCode());
         assertEquals(200, get("/api/collections/random?count=20").statusCode());
     }
 
@@ -49,6 +51,9 @@ class PaginationHttpIntegrationTest {
                 "/api/collections?limit=101",
                 "/api/collections?limit=0",
                 "/api/collections?page=0",
+                "/api/collections?page=100001",
+                "/api/collections?page=21474838&limit=100",
+                "/api/notices?page=2147483647&limit=1000",
                 "/api/notices?limit=1001",
                 "/api/collections/random?count=0",
                 "/api/photos?page=abc"}) {

@@ -37,15 +37,6 @@ export const exhibitionAPI = {
   },
 
   /**
-   * 전체 전시 조회 (공개) - 레거시 호환용
-   */
-  getAllExhibitions: async () => {
-    return apiCall('/api/exhibitions?page=1&limit=1000', {
-      method: 'GET'
-    });
-  },
-
-  /**
    * 현재 전시 조회 (공개)
    */
   getOngoingExhibitions: async () => {

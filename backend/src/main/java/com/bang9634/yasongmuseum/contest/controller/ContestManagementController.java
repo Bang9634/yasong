@@ -49,7 +49,8 @@ public class ContestManagementController {
     @GetMapping
     public ResponseEntity<PagedResponse<ContestResponse>> getContests(
             @RequestParam(defaultValue = "1")
-            @Min(value = Pagination.MIN_PAGE, message = Pagination.PAGE_MESSAGE) int page,
+            @Min(value = Pagination.MIN_PAGE, message = Pagination.PAGE_MESSAGE)
+            @Max(value = Pagination.MAX_PAGE, message = Pagination.MAX_PAGE_MESSAGE) int page,
             @RequestParam(defaultValue = "10")
             @Min(value = Pagination.MIN_LIMIT, message = Pagination.MIN_LIMIT_MESSAGE)
             @Max(value = Pagination.MAX_LIMIT, message = Pagination.MAX_LIMIT_MESSAGE) int limit,

@@ -32,15 +32,6 @@ export const contestAPI = {
   },
 
   /**
-   * 전체 공모전 조회 (공개)
-   */
-  getAllContests: async () => {
-    return apiCall('/api/contests?page=1&limit=1000', {
-      method: 'GET'
-    });
-  },
-
-  /**
    * 진행 중인 공모전 조회 (공개)
    */
   getOngoingContests: async () => {

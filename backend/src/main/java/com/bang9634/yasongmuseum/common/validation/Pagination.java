@@ -13,6 +13,13 @@ public final class Pagination {
     /** Smallest valid 1-based page number. */
     public static final long MIN_PAGE = 1;
 
+    /**
+     * Largest valid 1-based page number.
+     * Keeps the row offset {@code (page - 1) * limit} within int range for
+     * every allowed limit: 100,000 * 1,000 = 100,000,000 &lt; 2,147,483,647.
+     */
+    public static final long MAX_PAGE = 100_000;
+
     /** Smallest valid page size. */
     public static final long MIN_LIMIT = 1;
 
@@ -27,6 +34,7 @@ public final class Pagination {
     public static final long MAX_NOTICE_LIMIT = 1000;
 
     public static final String PAGE_MESSAGE = "page는 {value} 이상이어야 합니다.";
+    public static final String MAX_PAGE_MESSAGE = "page는 {value} 이하여야 합니다.";
     public static final String MIN_LIMIT_MESSAGE = "limit은 {value} 이상이어야 합니다.";
     public static final String MAX_LIMIT_MESSAGE = "limit은 {value} 이하여야 합니다.";
 

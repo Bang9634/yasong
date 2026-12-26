@@ -219,7 +219,7 @@ public class FileStorageService {
 
         ImageSize size;
         try (InputStream in = file.getInputStream()) {
-            size = UploadContentInspector.readImageSize(header, in, format);
+            size = UploadContentInspector.readImageSize(header, in, format, file.getSize());
         } catch (IOException | RuntimeException e) {
             // Image readers may signal malformed input with unchecked exceptions as well.
             log.debug("Could not read image dimensions of {}", file.getOriginalFilename(), e);

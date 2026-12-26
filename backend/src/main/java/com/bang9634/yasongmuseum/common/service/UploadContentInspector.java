@@ -37,6 +37,10 @@ public final class UploadContentInspector {
         (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1
     };
 
+    private static final int VP8_FRAME_HEADER_LENGTH = 10;
+    private static final int VP8L_HEADER_LENGTH = 5;
+    private static final int VP8X_CHUNK_LENGTH = 10;
+
     private static final Map<String, String> CONTENT_TYPES = Map.ofEntries(
         Map.entry("jpg", "image/jpeg"),
         Map.entry("jpeg", "image/jpeg"),
@@ -115,11 +119,12 @@ public final class UploadContentInspector {
      *
      * @param header the leading {@link #HEADER_LENGTH} bytes of the file (or all of it if shorter)
      * @param in the whole file from its first byte
+     * @param fileSize total size of the file in bytes
      * @throws IOException when the header is truncated or malformed
      */
-    public static ImageSize readImageSize(byte[] header, InputStream in, ImageFormat format) throws IOException {
+    public static ImageSize readImageSize(byte[] header, InputStream in, ImageFormat format, long fileSize) throws IOException {
         if (format == ImageFormat.WEBP) {
-            return readWebpSize(header);
+            return readWebpSize(header, fileSize);
         }
         Iterator<ImageReader> readers = ImageIO.getImageReadersByFormatName(format.imageIoName);
         if (!readers.hasNext()) {
@@ -141,14 +146,33 @@ public final class UploadContentInspector {
         }
     }
 
-    static ImageSize readWebpSize(byte[] header) throws IOException {
+    /**
+     * Reads WebP dimensions after checking that the RIFF container is consistent with the file:
+     * the RIFF size must account for the whole file, and the first chunk must fit inside it and
+     * carry data beyond its frame header (or, for VP8X, be followed by the image chunks).
+     */
+    static ImageSize readWebpSize(byte[] header, long fileSize) throws IOException {
         if (header.length < 30 || detectImageFormat(header).orElse(null) != ImageFormat.WEBP) {
             throw new IOException("Truncated WebP header");
+        }
+        long riffSize = unsignedInt32Le(header, 4);
+        // RIFF size covers everything after the 8-byte RIFF header; tolerate an unaccounted pad byte.
+        boolean sizeMatches = riffSize + 8 == fileSize || (riffSize % 2 == 1 && riffSize + 9 == fileSize);
+        if (!sizeMatches) {
+            throw new IOException("RIFF size does not match the file size");
+        }
+        long chunkSize = unsignedInt32Le(header, 16);
+        // The first chunk payload starts at offset 20 and must end within the RIFF container.
+        if (chunkSize <= 0 || 20 + chunkSize > riffSize + 8) {
+            throw new IOException("First WebP chunk does not fit in the RIFF container");
         }
         String chunk = new String(header, 12, 4, StandardCharsets.US_ASCII);
         switch (chunk) {
             case "VP8 " -> {
                 // Lossy bitstream: 3-byte frame tag, start code 9D 01 2A, then 14-bit dimensions.
+                if (chunkSize <= VP8_FRAME_HEADER_LENGTH) {
+                    throw new IOException("VP8 chunk has no frame data");
+                }
                 if ((header[23] & 0xFF) != 0x9D || (header[24] & 0xFF) != 0x01 || (header[25] & 0xFF) != 0x2A) {
                     throw new IOException("Invalid VP8 start code");
                 }
@@ -156,6 +180,9 @@ public final class UploadContentInspector {
             }
             case "VP8L" -> {
                 // Lossless bitstream: signature 0x2F, then 14-bit width-1 and height-1.
+                if (chunkSize <= VP8L_HEADER_LENGTH) {
+                    throw new IOException("VP8L chunk has no image data");
+                }
                 if ((header[20] & 0xFF) != 0x2F) {
                     throw new IOException("Invalid VP8L signature");
                 }
@@ -164,6 +191,10 @@ public final class UploadContentInspector {
             }
             case "VP8X" -> {
                 // Extended format: flags and reserved bytes, then 24-bit canvas width-1 and height-1.
+                // The image itself is in later chunks, so the container must extend past VP8X.
+                if (chunkSize != VP8X_CHUNK_LENGTH || riffSize <= 4 + 8 + VP8X_CHUNK_LENGTH) {
+                    throw new IOException("VP8X chunk is not followed by image data");
+                }
                 return new ImageSize(unsignedInt24Le(header, 24) + 1, unsignedInt24Le(header, 27) + 1);
             }
             default -> throw new IOException("Unknown WebP chunk");
@@ -236,6 +267,11 @@ public final class UploadContentInspector {
 
     private static int unsignedShortLe(byte[] data, int offset) {
         return (data[offset] & 0xFF) | (data[offset + 1] & 0xFF) << 8;
+    }
+
+    private static long unsignedInt32Le(byte[] data, int offset) {
+        return (data[offset] & 0xFFL) | (data[offset + 1] & 0xFFL) << 8
+            | (data[offset + 2] & 0xFFL) << 16 | (data[offset + 3] & 0xFFL) << 24;
     }
 
     private static int unsignedInt24Le(byte[] data, int offset) {

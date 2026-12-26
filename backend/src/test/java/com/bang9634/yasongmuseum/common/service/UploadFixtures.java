@@ -51,23 +51,21 @@ public final class UploadFixtures {
         return out.toByteArray();
     }
 
-    /** Minimal lossless WebP container header (VP8L) for the given size. */
+    /** Small lossless WebP container (VP8L) for the given size, with placeholder bitstream bytes. */
     public static byte[] webpLossless(int width, int height) {
-        int bits = (width - 1) | (height - 1) << 14;
-        byte[] payload = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
-            .put((byte) 0x2F).putInt(bits).array();
-        return riffWebp("VP8L", payload);
+        return riffWebp(vp8lChunk(width, height));
     }
 
-    /** Minimal lossy WebP container header (VP8) for the given size. */
+    /** Small lossy WebP container (VP8) for the given size, with placeholder frame bytes. */
     public static byte[] webpLossy(int width, int height) {
-        byte[] payload = ByteBuffer.allocate(10).order(ByteOrder.LITTLE_ENDIAN)
+        byte[] payload = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
             .put(new byte[] {0, 0, 0, (byte) 0x9D, 0x01, 0x2A})
-            .putShort((short) width).putShort((short) height).array();
-        return riffWebp("VP8 ", payload);
+            .putShort((short) width).putShort((short) height)
+            .put(new byte[] {1, 2, 3, 4, 5, 6}).array();
+        return riffWebp(chunk("VP8 ", payload));
     }
 
-    /** Minimal extended WebP container header (VP8X) for the given canvas size. */
+    /** Small extended WebP container (VP8X) for the given canvas size, followed by an image chunk. */
     public static byte[] webpExtended(int width, int height) {
         int w = width - 1;
         int h = height - 1;
@@ -76,7 +74,12 @@ public final class UploadFixtures {
             (byte) w, (byte) (w >>> 8), (byte) (w >>> 16),
             (byte) h, (byte) (h >>> 8), (byte) (h >>> 16)
         };
-        return riffWebp("VP8X", payload);
+        return riffWebp(chunk("VP8X", payload), vp8lChunk(1, 1));
+    }
+
+    /** A WebP cut off after its 30-byte header; the RIFF size still declares the original length. */
+    public static byte[] truncatedWebp() {
+        return java.util.Arrays.copyOf(webpLossless(640, 480), 30);
     }
 
     public static byte[] pdf() {
@@ -117,13 +120,27 @@ public final class UploadFixtures {
         return new MockMultipartFile(field, name, "application/pdf", pdf());
     }
 
-    private static byte[] riffWebp(String chunk, byte[] payload) {
-        ByteBuffer buffer = ByteBuffer.allocate(20 + payload.length).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(12 + payload.length)
-            .put("WEBP".getBytes(StandardCharsets.US_ASCII))
-            .put(chunk.getBytes(StandardCharsets.US_ASCII)).putInt(payload.length)
-            .put(payload);
-        return buffer.array();
+    private static byte[] vp8lChunk(int width, int height) {
+        int bits = (width - 1) | (height - 1) << 14;
+        byte[] payload = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+            .put((byte) 0x2F).putInt(bits).put(new byte[] {1, 2, 3, 4, 5, 6, 7}).array();
+        return chunk("VP8L", payload);
+    }
+
+    private static byte[] chunk(String fourCc, byte[] payload) {
+        ByteBuffer buffer = ByteBuffer.allocate(8 + payload.length + payload.length % 2).order(ByteOrder.LITTLE_ENDIAN);
+        return buffer.put(fourCc.getBytes(StandardCharsets.US_ASCII)).putInt(payload.length).put(payload).array();
+    }
+
+    private static byte[] riffWebp(byte[]... chunks) {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.writeBytes("WEBP".getBytes(StandardCharsets.US_ASCII));
+        for (byte[] c : chunks) {
+            body.writeBytes(c);
+        }
+        byte[] payload = body.toByteArray();
+        return ByteBuffer.allocate(8 + payload.length).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(payload.length).put(payload).array();
     }
 
     private static void writePngChunk(ByteArrayOutputStream out, String type, byte[] data) {

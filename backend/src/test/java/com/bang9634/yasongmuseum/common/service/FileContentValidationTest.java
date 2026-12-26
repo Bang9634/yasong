@@ -107,6 +107,45 @@ class FileContentValidationTest {
     }
 
     @Test
+    void rejectsWebpWhoseContainerDoesNotHoldImageData() throws Exception {
+        byte[] valid = UploadFixtures.webpLossless(640, 480);
+
+        byte[] riffLongerThanFile = UploadFixtures.truncatedWebp();
+
+        byte[] chunkPastContainer = java.util.Arrays.copyOf(valid, 30);
+        setInt32Le(chunkPastContainer, 4, 22);
+        setInt32Le(chunkPastContainer, 16, 12);
+
+        byte[] headerWithoutData = java.util.Arrays.copyOf(valid, 30);
+        setInt32Le(headerWithoutData, 4, 22);
+        setInt32Le(headerWithoutData, 16, 5);
+
+        byte[] emptyChunk = valid.clone();
+        setInt32Le(emptyChunk, 16, 0);
+
+        byte[] extendedOnly = java.util.Arrays.copyOf(UploadFixtures.webpExtended(640, 480), 30);
+        setInt32Le(extendedOnly, 4, 22);
+
+        byte[] trailingGarbage = java.util.Arrays.copyOf(valid, valid.length + 4);
+
+        for (byte[] bytes : List.of(riffLongerThanFile, chunkPastContainer, headerWithoutData, emptyChunk, extendedOnly, trailingGarbage)) {
+            var upload = new MockMultipartFile("image", "photo.webp", "image/webp", bytes);
+            assertThrows(FileUploadException.class, () -> storage.saveFile(upload, "photos", "photo-"));
+        }
+        assertNoFiles();
+    }
+
+    @Test
+    void acceptsWebpWithAnUnaccountedOddPaddingByte() throws Exception {
+        // An 11-byte VP8L payload followed by its pad byte, with the RIFF size excluding the pad.
+        byte[] bytes = UploadFixtures.webpLossless(4, 3);
+        setInt32Le(bytes, 16, 11);
+        setInt32Le(bytes, 4, bytes.length - 9);
+
+        assertStoredImage("padded.webp", "image/webp", bytes, ".webp");
+    }
+
+    @Test
     void failedReplacementUploadLeavesExistingFilesUntouched() throws Exception {
         String existing = storage.saveFile(new MockMultipartFile("image", "old.png", "image/png", UploadFixtures.png()), "photos", "photo-");
         byte[] before = Files.readAllBytes(paths.resolveUrl(existing));
@@ -189,6 +228,10 @@ class FileContentValidationTest {
         String url = storage.saveDocumentFile(upload, "notices", "notice-");
         assertArrayEquals(bytes, Files.readAllBytes(paths.resolveUrl(url)));
         assertEquals(expectedContentType, UploadContentInspector.contentTypeOf(url), name);
+    }
+
+    private static void setInt32Le(byte[] data, int offset, int value) {
+        java.nio.ByteBuffer.wrap(data, offset, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(value);
     }
 
     private void assertNoFiles() throws Exception {

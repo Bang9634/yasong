@@ -6,15 +6,33 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 import com.bang9634.yasongmuseum.common.config.InvalidStartupConfigurationException;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 
+@ExtendWith(OutputCaptureExtension.class)
 class JwtTokenProviderTest {
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(JwtTokenProvider.class)
+    static class LazyJwtConfiguration {
+        @Bean
+        static LazyInitializationBeanFactoryPostProcessor lazyInitialization() {
+            return new LazyInitializationBeanFactoryPostProcessor();
+        }
+    }
 
     /** Ephemeral test-only key; never a real secret. */
     private static String randomKey(int bytes) {
@@ -48,6 +66,41 @@ class JwtTokenProviderTest {
         assertFalse(error.getMessage().contains(secret));
         assertFalse(error.getAction().contains(secret));
         assertNull(error.getCause());
+    }
+
+    @Test
+    void anUnsetRepositoryPlaceholderMeansNotConfigured() {
+        assertTrue(rejection("${JWT_SECRET}").getMessage().contains("not configured"));
+    }
+
+    @Test
+    void anUndefinedPlaceholderInsideTheKeyIsAFormatErrorWithoutEchoingIt() {
+        String secret = randomKey(48) + "${UNDEFINED_TEST_ONLY}";
+        InvalidStartupConfigurationException error = rejection(secret);
+        assertTrue(error.getMessage().contains("not valid Base64"));
+        assertFalse(error.getMessage().contains(secret.substring(0, 16)));
+    }
+
+    @Test
+    void anUndefinedPlaceholderInTheConfiguredKeyNeverReachesTheStartupFailureOrLog(CapturedOutput output) {
+        String visiblePart = randomKey(48);
+        String secret = visiblePart + "${UNDEFINED_TEST_ONLY}";
+        runner.withPropertyValues("jwt.secret=" + secret).run(context -> {
+            assertStartupRejected(context.getStartupFailure(), "not valid Base64");
+            for (Throwable cause = context.getStartupFailure(); cause != null; cause = cause.getCause()) {
+                assertFalse(String.valueOf(cause.getMessage()).contains(visiblePart), cause.getClass().getName());
+            }
+        });
+
+        SpringApplication application = new SpringApplication(LazyJwtConfiguration.class);
+        application.setWebApplicationType(WebApplicationType.NONE);
+        assertThrows(RuntimeException.class, () -> application.run(
+            // Override SPRING_PROFILES_ACTIVE=prod from CI so only the key validation is exercised.
+            "--spring.config.name=jwt-token-provider-test", "--spring.profiles.active=jwt-test",
+            "--jwt.expiration=60000", "--jwt.secret=" + secret).close());
+        assertTrue(output.getAll().contains("not valid Base64"), "startup failure should be reported");
+        assertFalse(output.getAll().contains(visiblePart), "the key must not be logged");
+        assertFalse(output.getAll().contains("UNDEFINED_TEST_ONLY"), "the raw value must not be logged");
     }
 
     @Test

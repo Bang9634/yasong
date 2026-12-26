@@ -13,6 +13,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import com.bang9634.yasongmuseum.user.bootstrap.AdminBootstrapCommand;
+
 class ProductionConfigurationValidatorTest {
     private static final String TEST_KEY_PLACEHOLDER = "test-only-not-validated-here";
 
@@ -78,6 +80,52 @@ class ProductionConfigurationValidatorTest {
         properties.put("DB_PASSWORD", "disposable-test-only");
         properties.put("JWT_SECRET", TEST_KEY_PLACEHOLDER);
         assertDoesNotThrow(() -> ProductionConfigurationValidator.validate(environment(true, properties)));
+    }
+
+    @Test
+    void aPasswordThatLiterallyContainsAPlaceholderIsAcceptedLikeTheDataSourceBindingAcceptsIt() {
+        Map<String, Object> properties = productionPlaceholders();
+        properties.put("DB_USERNAME", "ci");
+        properties.put("DB_PASSWORD", "${label}");
+        properties.put("JWT_SECRET", TEST_KEY_PLACEHOLDER);
+        StandardEnvironment environment = environment(true, properties);
+        assertDoesNotThrow(() -> ProductionConfigurationValidator.validate(environment));
+        assertEquals("${label}", StartupProperties.bound(environment, "spring.datasource.password"));
+    }
+
+    @Test
+    void anUnsetVariableLeavingTheRepositoryPlaceholderIsMissing() {
+        Map<String, Object> properties = productionPlaceholders();
+        properties.put("DB_USERNAME", "ci");
+        properties.put("JWT_SECRET", TEST_KEY_PLACEHOLDER);
+        StandardEnvironment environment = environment(true, properties);
+        assertEquals("${DB_PASSWORD}", StartupProperties.bound(environment, "spring.datasource.password"));
+        var error = assertThrows(InvalidStartupConfigurationException.class,
+            () -> ProductionConfigurationValidator.validate(environment));
+        assertTrue(error.getMessage().contains("DB_PASSWORD"));
+        assertFalse(error.getMessage().contains("DB_USERNAME"));
+    }
+
+    @Test
+    void theAdminBootstrapCommandDoesNotNeedAJwtKeyButStillNeedsDatabaseCredentials() {
+        Map<String, Object> settings = new HashMap<>();
+        settings.put("spring.datasource.username", "ci");
+        settings.put("spring.datasource.password", "disposable-test-only");
+        StandardEnvironment bootstrap = environment(true, new HashMap<>());
+        bootstrap.getPropertySources().addFirst(new MapPropertySource(AdminBootstrapCommand.PROPERTY_SOURCE_NAME, settings));
+        assertDoesNotThrow(() -> ProductionConfigurationValidator.validate(bootstrap));
+
+        settings.put("spring.datasource.password", "");
+        var error = assertThrows(InvalidStartupConfigurationException.class,
+            () -> ProductionConfigurationValidator.validate(bootstrap));
+        assertTrue(error.getMessage().contains("DB_PASSWORD"));
+        assertFalse(error.getMessage().contains("JWT_SECRET"));
+
+        // The web application (no bootstrap property source) still requires the key.
+        var web = assertThrows(InvalidStartupConfigurationException.class,
+            () -> ProductionConfigurationValidator.validate(environment(true, Map.of(
+                "spring.datasource.username", "ci", "spring.datasource.password", "disposable-test-only"))));
+        assertTrue(web.getMessage().contains("JWT_SECRET"));
     }
 
     @Test

@@ -5,11 +5,14 @@ import java.util.Date;
 
 import javax.crypto.SecretKey;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import com.bang9634.yasongmuseum.common.config.InvalidStartupConfigurationException;
+import com.bang9634.yasongmuseum.common.config.StartupProperties;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 
 import io.jsonwebtoken.JwtException;
@@ -40,8 +43,17 @@ public class JwtTokenProvider {
     private final SecretKey signingKey;
     private final long validityInMilliseconds;
 
-    public JwtTokenProvider(@Value("${jwt.secret:}") String secret,
+    /**
+     * Reads {@code jwt.secret} through binding rather than {@code @Value}: an unresolvable
+     * placeholder inside the value must not fail with an exception that quotes the raw secret.
+     */
+    @Autowired
+    public JwtTokenProvider(Environment environment,
                             @Value("${jwt.expiration}") long validityInMilliseconds) {
+        this(StartupProperties.bound(environment, "jwt.secret"), validityInMilliseconds);
+    }
+
+    JwtTokenProvider(String secret, long validityInMilliseconds) {
         this.signingKey = signingKeyFrom(secret);
         this.validityInMilliseconds = validityInMilliseconds;
     }
@@ -51,11 +63,18 @@ public class JwtTokenProvider {
      * its decoding error details, or its actual length.
      */
     static SecretKey signingKeyFrom(String secret) {
-        if (secret == null || secret.isBlank()) {
+        if (secret == null || secret.isBlank() || secret.equals(StartupProperties.placeholder("JWT_SECRET"))) {
             throw new InvalidStartupConfigurationException("The JWT signing key is not configured.", KEY_ACTION);
+        }
+        if (secret.contains("${")) {
+            // An unresolved placeholder remains; '$' is never part of Base64.
+            throw new InvalidStartupConfigurationException("The JWT signing key is not valid Base64.", KEY_ACTION);
         }
         byte[] decoded;
         try {
+            // Compatibility first: JJWT's decoder (used before this validation existed) tolerates some
+            // stray characters at the ends of the value. A stricter decoder could reject keys that work
+            // in production today, so it is intentionally kept; the length check still applies.
             decoded = Decoders.BASE64.decode(secret);
         } catch (RuntimeException invalidEncoding) {
             // Do not chain the cause: decoder messages can quote characters from the key.

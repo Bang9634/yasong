@@ -8,6 +8,7 @@ import { useAuth } from '@/context/AuthContext';
 import { isManagerOrAbove } from '@/utils/auth';
 import { noticeAPI } from '@/utils/api';
 import { setPageSEO } from '@/utils/seo';
+import { renderNoticeContent } from '@/utils/noticeContent';
 
 interface NoticeAttachment {
   id: number;
@@ -108,22 +109,6 @@ export function NoticeDetailPage() {
       'MAINTENANCE': '시스템'
     };
     return categoryMap[category] || category;
-  };
-
-  // Markdown을 HTML로 변환
-  const convertMarkdownToHtml = (text: string): string => {
-    let html = text;
-    
-    // 이미지: ![alt](url) -> <img> (최대 높이 800px 제한)
-    html = html.replace(/!\[([^\]]*)\]\(([^\)]+)\)/g, '<img src="$2" alt="$1" class="max-w-full h-auto rounded-lg my-4" style="max-height: 800px; object-fit: contain;" />');
-    
-    // 링크: [text](url) -> <a>
-    html = html.replace(/\[([^\]]+)\]\(([^\)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="text-[#C84630] hover:underline">$1</a>');
-    
-    // 줄바꿈을 <br>로 변환
-    html = html.replace(/\n/g, '<br />');
-    
-    return html;
   };
 
   const handleDelete = async () => {
@@ -274,7 +259,7 @@ export function NoticeDetailPage() {
               style={{
                 lineHeight: '1.8'
               }}
-              dangerouslySetInnerHTML={{ __html: convertMarkdownToHtml(notice.content) }}
+              dangerouslySetInnerHTML={{ __html: renderNoticeContent(notice.content) }}
             />
           </div>
 

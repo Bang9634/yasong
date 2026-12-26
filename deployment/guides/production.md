@@ -130,19 +130,23 @@ sudo bash deployment/bootstrap-admin.sh
 
 ## 클라이언트 주소와 프록시 헤더
 
-로그인 시도 제한과 로그인 기록은 Tomcat이 판별한 클라이언트 주소(`request.getRemoteAddr()`)를 사용합니다. 앱은 `TRUSTED_PROXIES`에 해당하는 주소(기본값: loopback)에서 온 연결의 `X-Forwarded-For`·`X-Forwarded-Proto`만 반영하고, 그 밖의 연결이 보낸 전달 헤더는 무시합니다.
+로그인 시도 제한과 로그인 기록은 Tomcat이 판별한 클라이언트 주소(`request.getRemoteAddr()`)를 사용합니다. 앱은 `TRUSTED_PROXIES`에 해당하는 주소(기본값: loopback)에서 온 연결의 `X-Forwarded-For`·`X-Forwarded-Proto`·`X-Forwarded-Host`·`X-Forwarded-Port`만 반영하고, 그 밖의 연결이 보낸 전달 헤더는 무시합니다.
 
-Nginx가 외부 연결을 직접 받는 기본 구성에서는 Nginx가 `X-Forwarded-For`를 클라이언트 값에 이어 붙이지 않고 실제 접속 주소로 덮어써야 합니다. [Nginx 템플릿](../nginx/yasongmuseum.conf)은 다음과 같이 설정합니다.
+Nginx가 외부 연결을 직접 받는 기본 구성에서는 앱으로 프록시하는 **모든** `location`(API·SPA·fallback뿐 아니라 정적 파일·`/uploads/`·헬스 검사 포함)이 전달 헤더를 클라이언트 값에 이어 붙이지 않고 직접 덮어써야 합니다. 이 헤더를 설정하지 않은 `location`이 하나라도 있으면 클라이언트가 보낸 값이 loopback 연결을 통해 그대로 앱에 전달됩니다. Nginx는 `location`에 `proxy_set_header`가 하나라도 있으면 상위(server) 수준의 `proxy_set_header`를 상속하지 않으므로, [Nginx 템플릿](../nginx/yasongmuseum.conf)은 각 `location`에 다음 묶음 전체를 둡니다.
 
 ```nginx
+proxy_set_header Host $host;
+proxy_set_header X-Real-IP $remote_addr;
 proxy_set_header X-Forwarded-For $remote_addr;
 proxy_set_header X-Forwarded-Proto $scheme;
+proxy_set_header X-Forwarded-Host $host;
+proxy_set_header X-Forwarded-Port $server_port;
 ```
 
-기존 서버는 템플릿으로 덮어쓰지 말고, 사용 중인 사이트 설정에서 앱으로 프록시하는 모든 `location`의 `X-Forwarded-For` 행을 직접 대조·수정합니다. 수정 후 `sudo nginx -t`가 성공한 뒤 `sudo systemctl reload nginx`로 반영합니다. 앱은 loopback(`127.0.0.1:8080`)에서만 수신하므로 외부에서 8080으로 직접 접속할 수 없어야 합니다.
+기존 서버는 템플릿으로 덮어쓰지 말고, 사용 중인 사이트 설정에서 `proxy_pass`가 있는 `location`을 모두 찾아 각각에 위 묶음이 빠짐없이 있는지 대조·수정합니다. `$proxy_add_x_forwarded_for`는 남기지 않습니다. 수정 후 `sudo nginx -t`가 성공한 뒤 `sudo systemctl reload nginx`로 반영합니다. 앱은 loopback(`127.0.0.1:8080`)에서만 수신하므로 외부에서 8080으로 직접 접속할 수 없어야 합니다.
 
 ```bash
-sudo grep -rn "X-Forwarded-For" /etc/nginx/sites-enabled/
+sudo nginx -T 2>/dev/null | grep -n -E "location|proxy_pass|X-Forwarded|proxy_set_header Host"
 ```
 
 Nginx 앞에 CDN·로드밸런서 등 다른 프록시를 두는 경우에는 Nginx의 realip 모듈(`set_real_ip_from`에 해당 프록시 대역, `real_ip_header`)로 `$remote_addr`가 실제 클라이언트 주소가 되도록 설정합니다. 이때도 `$proxy_add_x_forwarded_for`로 되돌리지 않습니다. 앱이 Nginx가 아닌 다른 서버의 프록시를 직접 거치는 구성이라면 그 프록시 주소만 `TRUSTED_PROXIES`에 지정합니다.

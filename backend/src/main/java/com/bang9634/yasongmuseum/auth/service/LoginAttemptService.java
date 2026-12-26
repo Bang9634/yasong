@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -23,6 +24,17 @@ import lombok.extern.slf4j.Slf4j;
  * removed periodically, and each table holds at most a fixed number of keys.
  * When a table is full, only keys that are not currently blocked can be evicted,
  * so filling the table never lifts an active block.</p>
+ *
+ * <p>Username keys are trimmed and lower-cased ({@link Locale#ROOT}) so that spellings the
+ * database resolves to the same account share one counter.</p>
+ *
+ * <p>Design trade-offs (intentional):</p>
+ * <ul>
+ *   <li>The block check and the failure record are separate steps, so a concurrent burst
+ *       may record a few failures beyond the limit before the block takes effect.</li>
+ *   <li>When a table is full of active blocks, a new key is not tracked until space frees
+ *       up; existing blocks are kept rather than evicted.</li>
+ * </ul>
  */
 @Service
 @Slf4j
@@ -61,7 +73,7 @@ public class LoginAttemptService {
      * Check if username is blocked due to too many failed attempts
      */
     public boolean isUsernameBlocked(String username) {
-        return usernameAttempts.isBlocked(username, clock.instant());
+        return usernameAttempts.isBlocked(usernameKey(username), clock.instant());
     }
 
     /**
@@ -70,7 +82,7 @@ public class LoginAttemptService {
     public void loginFailed(String ipAddress, String username) {
         Instant now = clock.instant();
         int ipCount = ipAttempts.recordFailure(ipAddress, now);
-        int usernameCount = usernameAttempts.recordFailure(username, now);
+        int usernameCount = usernameAttempts.recordFailure(usernameKey(username), now);
 
         log.warn("Failed login attempt - IP: {}, Username: {}, IP Attempts: {}, Username Attempts: {}",
             ipAddress, username, ipCount, usernameCount);
@@ -81,7 +93,7 @@ public class LoginAttemptService {
      */
     public void loginSucceeded(String ipAddress, String username) {
         ipAttempts.remove(ipAddress);
-        usernameAttempts.remove(username);
+        usernameAttempts.remove(usernameKey(username));
         log.info("Login succeeded - cleared attempts for IP: {}, Username: {}", ipAddress, username);
     }
 
@@ -90,7 +102,8 @@ public class LoginAttemptService {
      */
     public int getRemainingBlockTime(String key, boolean isIp) {
         Instant now = clock.instant();
-        return (isIp ? ipAttempts : usernameAttempts).find(key, now)
+        AttemptTable table = isIp ? ipAttempts : usernameAttempts;
+        return table.find(isIp ? key : usernameKey(key), now)
             .map(attempt -> {
                 long minutesElapsed = Duration.between(attempt.firstAttemptTime(), now).toMinutes();
                 return (int) Math.max(0, BLOCK_DURATION.toMinutes() - minutesElapsed);
@@ -109,6 +122,13 @@ public class LoginAttemptService {
         if (removed > 0) {
             log.debug("Removed {} expired login attempt entries", removed);
         }
+    }
+
+    /**
+     * Counter key for a username: trimmed and lower-cased with {@link Locale#ROOT}.
+     */
+    static String usernameKey(String username) {
+        return username == null ? "" : username.trim().toLowerCase(Locale.ROOT);
     }
 
     int trackedIpCount() {

@@ -48,6 +48,16 @@ class ClientAddressResolutionIntegrationTest {
         return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    static HttpResponse<String> login(int port, String username, String password) throws Exception {
+        String body = "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}";
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/auth/login"))
+            .header("Content-Type", "application/json")
+            .header("X-Forwarded-For", "203.0.113.41")
+            .POST(HttpRequest.BodyPublishers.ofString(body))
+            .build();
+        return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
     static String uniqueUsername() {
         return "absent-" + UUID.randomUUID().toString().substring(0, 12);
     }
@@ -78,6 +88,18 @@ class ClientAddressResolutionIntegrationTest {
             assertTrue(scheduledTaskHolders.stream()
                 .flatMap(holder -> holder.getScheduledTasks().stream())
                 .anyMatch(task -> task.toString().contains("LoginAttemptService.removeExpiredAttempts")));
+        }
+
+        @Test
+        void oversizedCredentialsAreRejectedBeforeTheyAreRecorded() throws Exception {
+            LocalDateTime start = LocalDateTime.now().minusSeconds(5);
+
+            assertEquals(400, login(port, "u".repeat(51), "wrong-password").statusCode());
+            assertEquals(400, login(port, uniqueUsername(), "p".repeat(129)).statusCode());
+            assertNotEquals(400, login(port, "u".repeat(50), "p".repeat(128)).statusCode());
+
+            assertEquals(1, loginLogs.findByIpAddressAndLoginStatusAndLoginTimeAfter(
+                "203.0.113.41", LoginLog.LoginStatus.FAILURE, start).size());
         }
 
         @Test

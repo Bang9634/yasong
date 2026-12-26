@@ -54,6 +54,29 @@ class LoginAttemptServiceTest {
     }
 
     @Test
+    void usernameVariantsOfTheSameAccountShareOneCounter() {
+        LoginAttemptService service = service(100);
+        String[] variants = {"Admin", "admin", " admin", "ADMIN ", "\tAdMiN"};
+        for (int i = 0; i < variants.length; i++) {
+            service.loginFailed("198.51.100." + i, variants[i]);
+        }
+
+        assertTrue(service.isUsernameBlocked("admin"));
+        assertTrue(service.isUsernameBlocked(" ADMIN"));
+        assertEquals(15, service.getRemainingBlockTime("Admin", false));
+        assertEquals(1, service.trackedUsernameCount());
+
+        service.loginSucceeded("198.51.100.9", "ADMIN");
+        assertFalse(service.isUsernameBlocked("admin"));
+    }
+
+    @Test
+    void usernameKeysUseLocaleIndependentLowerCase() {
+        assertEquals("title", LoginAttemptService.usernameKey("  TITLE "));
+        assertEquals("", LoginAttemptService.usernameKey(null));
+    }
+
+    @Test
     void blocksLiftFifteenMinutesAfterTheFirstFailure() {
         LoginAttemptService service = service(100);
         fail(service, "198.51.100.1", "target", 5);

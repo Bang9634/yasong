@@ -24,7 +24,9 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.net.MalformedURLException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.net.URLEncoder;
@@ -79,7 +81,7 @@ public class FileDownloadController {
             throw new NoticeNotFoundException(ATTACHMENT_NOT_FOUND);
         }
 
-        return serve(attachment.getFileUrl(), attachment.getFileName(), attachment.getFileSize());
+        return serve(attachment.getFileUrl(), attachment.getFileName());
     }
 
     /**
@@ -100,7 +102,7 @@ public class FileDownloadController {
             throw new NoticeNotFoundException(ATTACHMENT_NOT_FOUND);
         }
 
-        return serve(attachment.getFileUrl(), attachment.getFileName(), attachment.getFileSize());
+        return serve(attachment.getFileUrl(), attachment.getFileName());
     }
 
     private static boolean canManageContent(Authentication authentication) {
@@ -115,8 +117,9 @@ public class FileDownloadController {
     /**
      * The response type is derived from the stored file's extension, not from the type
      * recorded at upload time; unknown extensions fall back to application/octet-stream.
+     * The length is the stored file's actual size, not the size recorded at upload time.
      */
-    private ResponseEntity<Resource> serve(String fileUrl, String fileName, Long fileSize) {
+    private ResponseEntity<Resource> serve(String fileUrl, String fileName) {
         try {
             // Load file as Resource
             Path filePath = storagePaths.resolveUrl(fileUrl);
@@ -140,12 +143,15 @@ public class FileDownloadController {
                     .contentType(MediaTypeFactory.getMediaType(filePath.getFileName().toString())
                             .orElse(MediaType.APPLICATION_OCTET_STREAM))
                     .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
-                    .header(HttpHeaders.CONTENT_LENGTH, String.valueOf(fileSize))
+                    .contentLength(Files.size(filePath))
                     .body(resource);
 
         } catch (MalformedURLException | IllegalArgumentException e) {
             log.error("Invalid file path: {}", fileUrl, e);
             throw new NoticeNotFoundException("파일 경로가 올바르지 않습니다.");
+        } catch (IOException e) {
+            log.error("Cannot read file size: {}", fileUrl, e);
+            throw new NoticeNotFoundException("파일을 읽을 수 없습니다.");
         }
     }
 }

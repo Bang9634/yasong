@@ -120,6 +120,18 @@ class AttachmentDownloadIntegrationTest {
     }
 
     @Test
+    void responseLengthFollowsTheStoredFileNotTheRecordedSize() throws Exception {
+        for (Long recorded : new Long[] {null, 1L}) {
+            var response = get("/api/files/attachments/"
+                + noticeAttachment("PUBLISHED", false, fileUrl, "application/pdf", recorded), null);
+            assertEquals(200, response.statusCode(), String.valueOf(recorded));
+            assertArrayEquals(CONTENT, response.body());
+            assertEquals(String.valueOf(CONTENT.length),
+                response.headers().firstValue("Content-Length").orElse(""), String.valueOf(recorded));
+        }
+    }
+
+    @Test
     void unknownExtensionIsServedAsOctetStream() throws Exception {
         String stored = PREFIX + UUID.randomUUID() + ".hwp";
         Files.write(UPLOADS.resolve("notices").resolve(stored), CONTENT);
@@ -257,13 +269,18 @@ class AttachmentDownloadIntegrationTest {
     }
 
     private long noticeAttachment(String status, boolean deleted, String storedUrl, String storedContentType) {
+        return noticeAttachment(status, deleted, storedUrl, storedContentType, (long) CONTENT.length);
+    }
+
+    private long noticeAttachment(String status, boolean deleted, String storedUrl, String storedContentType,
+                                  Long storedSize) {
         long noticeId = insert("INSERT INTO notices (title, content, category, is_pinned, view_count, status, author_id, "
                 + "created_at, updated_at, deleted_at) VALUES (?, 'body', 'GENERAL', FALSE, 0, ?, ?, NOW(), NOW(), "
                 + (deleted ? "NOW()" : "NULL") + ")",
             PREFIX + UUID.randomUUID(), status, authorId);
         return insert("INSERT INTO notice_attachments (notice_id, file_name, file_url, file_size, content_type, uploaded_at) "
                 + "VALUES (?, '안내.pdf', ?, ?, ?, NOW())",
-            noticeId, storedUrl, (long) CONTENT.length, storedContentType);
+            noticeId, storedUrl, storedSize, storedContentType);
     }
 
     private long contest() {

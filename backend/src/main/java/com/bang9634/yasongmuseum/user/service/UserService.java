@@ -2,6 +2,8 @@ package com.bang9634.yasongmuseum.user.service;
 
 import java.util.List;
 
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +16,7 @@ import com.bang9634.yasongmuseum.user.entity.User;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 import com.bang9634.yasongmuseum.user.exception.DuplicateEmailException;
 import com.bang9634.yasongmuseum.user.exception.InvalidPasswordException;
+import com.bang9634.yasongmuseum.user.exception.LastAdministratorException;
 import com.bang9634.yasongmuseum.user.exception.UserNotFoundException;
 import com.bang9634.yasongmuseum.user.repository.UserRepository;
 
@@ -69,6 +72,7 @@ public class UserService {
     @Transactional
     public void deleteUserByUsername(String username, DeleteUserRequest request) {
         log.info("Deleting user by username: {}", username);
+        List<User> administrators = lockAdministrators();
 
         User user = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
@@ -78,8 +82,10 @@ public class UserService {
             throw new InvalidPasswordException("비밀번호가 일치하지 않습니다.");
         }
 
+        ensureAnotherAdministratorRemains(administrators, user);
         userRepository.delete(user);
-        log.info("User deleted successfully: {}", username);
+        log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=true",
+            currentActor(), user.getId(), user.getRole());
     }
 
     @Transactional
@@ -112,25 +118,64 @@ public class UserService {
     @Transactional
     public UserResponse updateUserRole(Long id, UserRole newRole) {
         log.info("Updating role for user ID: {}", id);
+        List<User> administrators = lockAdministrators();
 
         User user = userRepository.findById(id)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
-        
+
+        UserRole previousRole = user.getRole();
+        if (newRole != UserRole.ADMIN) {
+            ensureAnotherAdministratorRemains(administrators, user);
+        }
         user.setRole(newRole);
         userRepository.save(user);
 
-        log.info("User role updated successfully: {} - {}", user.getUsername(), newRole);
+        log.info("Audit: user role changed actor={} targetId={} fromRole={} toRole={}",
+            currentActor(), user.getId(), previousRole, newRole);
         return UserResponse.from(user);
     }
 
     @Transactional
     public void deleteUserById(Long id) {
         log.info("Deleting user by ID: {}", id);
+        List<User> administrators = lockAdministrators();
 
         User user = userRepository.findById(id)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
+        ensureAnotherAdministratorRemains(administrators, user);
         userRepository.delete(user);
-        log.info("User deleted successfully: {}", id);
+        log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=false",
+            currentActor(), user.getId(), user.getRole());
+    }
+
+    /**
+     * Row-locks all ADMIN accounts for the rest of the transaction. Every role change and
+     * deletion takes this lock before reading its target, so concurrent requests (for example
+     * two administrators demoting each other) are evaluated one after another against
+     * committed data instead of both seeing two administrators.
+     */
+    private List<User> lockAdministrators() {
+        return userRepository.findAllByRoleForUpdate(UserRole.ADMIN);
+    }
+
+    /**
+     * Rejects removing ADMIN from {@code target} when it is the only administrator.
+     * Membership is taken from the locked query result rather than the entity's role field,
+     * so a target loaded earlier in the persistence context cannot hide a fresh ADMIN role.
+     */
+    private void ensureAnotherAdministratorRemains(List<User> administrators, User target) {
+        boolean targetIsAdministrator = administrators.stream()
+            .anyMatch(admin -> admin.getId().equals(target.getId()));
+        if (targetIsAdministrator && administrators.size() <= 1) {
+            log.warn("Rejected removal of the last administrator: actor={} targetId={}",
+                currentActor(), target.getId());
+            throw new LastAdministratorException("최소 한 명의 최고 관리자 계정이 유지되어야 합니다.");
+        }
+    }
+
+    private static String currentActor() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication == null ? "anonymous" : authentication.getName();
     }
 }

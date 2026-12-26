@@ -32,6 +32,7 @@ unit은 FILE_UPLOAD_DIR를 위 업로드 절대 경로로 지정합니다. 서�
 | `FILE_UPLOAD_DIR` | 업로드의 절대 경로. 기본 구성은 `/home/yasong-art-gallery/uploads` |
 | `JWT_EXPIRATION` | 밀리초 단위, 기본 `86400000` |
 | `GA_PROPERTY_ID`, `GA_CREDENTIALS_PATH` | 선택적 통계 설정. 자격증명 JSON은 저장소 밖에 보관 |
+| `TRUSTED_PROXIES` | 선택. `X-Forwarded-For`/`X-Forwarded-Proto`를 반영할 프록시 주소(쉼표 구분 CIDR). 생략하면 같은 서버의 Nginx(`127.0.0.0/8, ::1/128`)만 신뢰. 기본 구성에서는 설정하지 않음 |
 
 systemd 실행 인자는 `prod` 프로필을 명시합니다. 환경파일을 수정했다면 다음 서비스 재시작부터 반영됩니다. 로딩 문제는 unit의 `EnvironmentFile` 경로·파일 소유권·읽기 권한과 journal을 확인하고, 설정값 전체를 로그에 출력하지 않습니다.
 
@@ -126,6 +127,25 @@ sudo bash deployment/bootstrap-admin.sh
 초기화 모드는 웹서버와 DB 마이그레이션을 실행하지 않습니다. 필요한 DB·비밀번호 처리 구성만 로드하고, 관리자 한 명을 생성한 뒤 종료합니다. 기존 서비스는 계속 실행됩니다. 이미 ADMIN이 있거나 아이디·이메일이 중복되면 기존 계정을 변경하지 않고 실패합니다. MySQL 잠금은 생성 트랜잭션이 끝날 때까지 유지해 초기화 명령의 동시 실행을 막습니다.
 
 `관리자 계정을 생성했습니다.` 출력과 종료 코드 0을 확인한 뒤 사이트에서 입력한 계정으로 로그인합니다. 실패하면 `.env`의 DB 설정과 스키마 준비 상태를 확인하되 비밀값을 출력하거나 공유하지 않습니다. 이 명령은 자동배포에서 호출하지 않으며, 계정 복구·비밀번호 재설정은 별도 운영 절차로 처리합니다.
+
+## 클라이언트 주소와 프록시 헤더
+
+로그인 시도 제한과 로그인 기록은 Tomcat이 판별한 클라이언트 주소(`request.getRemoteAddr()`)를 사용합니다. 앱은 `TRUSTED_PROXIES`에 해당하는 주소(기본값: loopback)에서 온 연결의 `X-Forwarded-For`·`X-Forwarded-Proto`만 반영하고, 그 밖의 연결이 보낸 전달 헤더는 무시합니다.
+
+Nginx가 외부 연결을 직접 받는 기본 구성에서는 Nginx가 `X-Forwarded-For`를 클라이언트 값에 이어 붙이지 않고 실제 접속 주소로 덮어써야 합니다. [Nginx 템플릿](../nginx/yasongmuseum.conf)은 다음과 같이 설정합니다.
+
+```nginx
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
+
+기존 서버는 템플릿으로 덮어쓰지 말고, 사용 중인 사이트 설정에서 앱으로 프록시하는 모든 `location`의 `X-Forwarded-For` 행을 직접 대조·수정합니다. 수정 후 `sudo nginx -t`가 성공한 뒤 `sudo systemctl reload nginx`로 반영합니다. 앱은 loopback(`127.0.0.1:8080`)에서만 수신하므로 외부에서 8080으로 직접 접속할 수 없어야 합니다.
+
+```bash
+sudo grep -rn "X-Forwarded-For" /etc/nginx/sites-enabled/
+```
+
+Nginx 앞에 CDN·로드밸런서 등 다른 프록시를 두는 경우에는 Nginx의 realip 모듈(`set_real_ip_from`에 해당 프록시 대역, `real_ip_header`)로 `$remote_addr`가 실제 클라이언트 주소가 되도록 설정합니다. 이때도 `$proxy_add_x_forwarded_for`로 되돌리지 않습니다. 앱이 Nginx가 아닌 다른 서버의 프록시를 직접 거치는 구성이라면 그 프록시 주소만 `TRUSTED_PROXIES`에 지정합니다.
 
 ## HTTPS와 인증서
 

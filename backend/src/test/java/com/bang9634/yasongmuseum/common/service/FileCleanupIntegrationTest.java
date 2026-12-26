@@ -88,7 +88,7 @@ class FileCleanupIntegrationTest {
         Long contestId = seedContest();
 
         transactions.executeWithoutResult(status -> {
-            contests.uploadAttachment(contestId, new MockMultipartFile("file", "안내.pdf", "application/pdf", new byte[] {1}));
+            contests.uploadAttachment(contestId, UploadFixtures.pdfUpload("file", "안내.pdf"));
             status.setRollbackOnly();
         });
 
@@ -280,7 +280,7 @@ class FileCleanupIntegrationTest {
     }
 
     private static MockMultipartFile image(String name) {
-        return new MockMultipartFile("image", name, "image/webp", new byte[] {2});
+        return UploadFixtures.webpUpload("image", name);
     }
 
     private static Path path(String url) {

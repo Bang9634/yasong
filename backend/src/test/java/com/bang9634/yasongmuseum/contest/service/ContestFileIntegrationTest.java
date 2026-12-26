@@ -26,10 +26,12 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.bang9634.yasongmuseum.common.service.PendingFileDeletions;
+import com.bang9634.yasongmuseum.common.service.UploadFixtures;
 import com.bang9634.yasongmuseum.contest.dto.UpdateContestRequest;
 import com.bang9634.yasongmuseum.contest.entity.Contest;
 import com.bang9634.yasongmuseum.contest.entity.ContestAttachment;
 import com.bang9634.yasongmuseum.contest.repository.ContestRepository;
+import com.bang9634.yasongmuseum.website.exception.FileUploadException;
 
 /** Verifies contest image and attachment files against real MySQL commits and rollbacks. */
 @SpringBootTest(properties = {"spring.profiles.active=prod", "file.cleanup.scheduler-enabled=false"})
@@ -156,6 +158,32 @@ class ContestFileIntegrationTest {
         assertEquals(sorted(sharedWithExhibition, embeddedInText, newUrl), files());
     }
 
+    @Test
+    void attachmentContentTypeIsDeterminedFromTheVerifiedFileNotTheClient() {
+        String imageUrl = seedFile("contest-");
+        Long id = seedContest(imageUrl);
+
+        var upload = new MockMultipartFile("file", "안내.pdf", "text/html", UploadFixtures.pdf());
+        var response = contests.uploadAttachment(id, upload);
+
+        assertEquals("application/pdf", response.getContentType());
+        assertEquals("application/pdf", jdbc.queryForObject(
+            "SELECT content_type FROM contest_attachments WHERE id = ?", String.class, response.getId()));
+    }
+
+    @Test
+    void attachmentWhoseContentDoesNotMatchItsExtensionIsRejectedBeforeStorage() {
+        String imageUrl = seedFile("contest-");
+        Long id = seedContest(imageUrl);
+
+        var upload = new MockMultipartFile("file", "안내.pdf", "application/pdf", "<html></html>".getBytes());
+        assertThrows(FileUploadException.class,
+            () -> contests.uploadAttachment(id, upload));
+
+        assertEquals(sorted(imageUrl), files());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM contest_attachments WHERE contest_id = ?", Integer.class, id));
+    }
+
     /** Makes every queued deletion due and runs the job the scheduler would run. */
     private void flushDeletions() {
         jdbc.update("UPDATE pending_file_deletions SET next_attempt_at = NOW() - INTERVAL 1 SECOND");
@@ -207,7 +235,7 @@ class ContestFileIntegrationTest {
     }
 
     private static MockMultipartFile image() {
-        return new MockMultipartFile("image", "poster.webp", "image/webp", new byte[] {2});
+        return UploadFixtures.webpUpload("image", "poster.webp");
     }
 
     private static Path path(String url) {

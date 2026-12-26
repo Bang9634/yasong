@@ -50,6 +50,15 @@ GRANT ALL PRIVILEGES ON yasongmuseum.* TO 'yasongmuseum'@'localhost';
 
 통계 기능의 선택 설정은 `google.analytics.property-id`, `google.analytics.credentials-path`입니다. 운영에서는 각각 `GA_PROPERTY_ID`, `GA_CREDENTIALS_PATH`에 대응합니다. [Google Analytics 설정 안내](GOOGLE_ANALYTICS_SETUP.md)를 참고하고 자격증명 JSON은 저장소 밖에 둡니다.
 
+## 업로드 파일 검사
+
+업로드 파일은 저장하기 전에 확장자뿐 아니라 실제 내용을 확인합니다. 검사에 실패하면 디스크에 아무것도 쓰지 않으며 기존 파일도 그대로 둡니다.
+
+- 이미지(jpg, jpeg, png, gif, webp): 파일 시그니처로 형식을 확인하고, 픽셀을 디코딩하지 않고 헤더에서 가로·세로 크기를 읽습니다. 허용된 다른 이미지 형식이 확장자와 다르게 붙어 있으면(예: PNG 내용의 `.jpg`) 실제 형식의 확장자로 저장합니다.
+- `file.upload.max-image-pixels` (기본 `50000000`): 허용하는 최대 화소 수(가로×세로). GIF는 첫 프레임과 전체 캔버스 중 큰 값을 봅니다.
+- 문서: pdf는 `%PDF-`, docx·xlsx·pptx·hwpx·zip은 ZIP, doc·xls·ppt·hwp는 OLE 복합 문서 시그니처로 시작해야 합니다. 압축 내부는 열어 보지 않습니다. txt는 NUL 등 제어 문자가 있으면 거부합니다(UTF-16 텍스트 포함).
+- 첨부파일의 Content-Type은 클라이언트가 보낸 값이 아니라 검사 후 저장한 확장자로 정합니다.
+
 ## 업로드 파일 정리
 
 이미지·첨부의 저장, 교체, 삭제는 DB 트랜잭션 결과에 맞춰 파일을 정리합니다. 새 파일은 롤백되면 지우고, 이전 파일은 커밋된 뒤 다른 데이터나 본문이 참조하지 않을 때만 지웁니다. 삭제 예정 파일은 같은 트랜잭션에서 `pending_file_deletions` 테이블에 기록되고, 유예 시간이 지난 뒤 주기 작업이 참조를 다시 확인하여 지웁니다. 유예 시간 동안 저장되는 공지 본문이나 약력 JSON 같은 새 참조는 보호됩니다. 삭제에 실패하거나 서버가 중단되어도 기록이 남아 다시 시도합니다.

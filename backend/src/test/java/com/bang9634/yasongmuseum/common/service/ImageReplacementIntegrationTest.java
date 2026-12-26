@@ -307,7 +307,7 @@ class ImageReplacementIntegrationTest {
     }
 
     private static MockMultipartFile image(String name) {
-        return new MockMultipartFile("image", name, "image/webp", new byte[] {2});
+        return UploadFixtures.webpUpload("image", name);
     }
 
     private static boolean exists(String url) {

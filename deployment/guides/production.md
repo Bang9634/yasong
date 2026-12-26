@@ -26,14 +26,14 @@ unit은 FILE_UPLOAD_DIR를 위 업로드 절대 경로로 지정합니다. 서�
 
 | 변수 | 용도·설정 기준 |
 | --- | --- |
-| `JWT_SECRET` | 필수 서명키. 최초 준비 시 `openssl rand -base64 64`로 생성한 값을 줄바꿈 없이 저장 |
-| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | 실제 MySQL 접속 정보. Flyway를 실행할 계정에는 필요한 스키마 변경 권한도 부여 |
+| `JWT_SECRET` | 필수 서명키. 표준 Base64이고 디코딩 결과가 32바이트(256비트) 이상이어야 함. 최초 준비 시 `openssl rand -base64 64`로 생성한 값을 줄바꿈 없이 저장 |
+| `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` | 실제 MySQL 접속 정보. `DB_USERNAME`·`DB_PASSWORD`는 비어 있으면 안 됨(비밀번호 없는 계정은 지원하지 않음). Flyway를 실행할 계정에는 필요한 스키마 변경 권한도 부여 |
 | `SERVER_PORT` | 기본 8080. 외부 HTTP/HTTPS는 Nginx의 80/443에서 처리 |
 | `FILE_UPLOAD_DIR` | 업로드의 절대 경로. 기본 구성은 `/home/yasong-art-gallery/uploads` |
 | `JWT_EXPIRATION` | 밀리초 단위, 기본 `86400000` |
 | `GA_PROPERTY_ID`, `GA_CREDENTIALS_PATH` | 선택적 통계 설정. 자격증명 JSON은 저장소 밖에 보관 |
 
-systemd 실행 인자는 `prod` 프로필을 명시합니다. 환경파일을 수정했다면 다음 서비스 재시작부터 반영됩니다. 로딩 문제는 unit의 `EnvironmentFile` 경로·파일 소유권·읽기 권한과 journal을 확인하고, 설정값 전체를 로그에 출력하지 않습니다.
+`prod` 프로필은 시작 시 `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`이 비어 있지 않은지와 JWT 키 형식·길이를 검사하며, 조건을 충족하지 않으면 요청을 받기 전에 종료합니다. journal의 `APPLICATION FAILED TO START` 항목에 누락된 변수 이름만 표시되고 값은 출력되지 않습니다. systemd 실행 인자는 `prod` 프로필을 명시합니다. 환경파일을 수정했다면 다음 서비스 재시작부터 반영됩니다. 로딩 문제는 unit의 `EnvironmentFile` 경로·파일 소유권·읽기 권한과 journal을 확인하고, 설정값 전체를 로그에 출력하지 않습니다.
 
 앱 계정이 releases/incoming/logs/uploads를 쓸 수 있도록 관리자 계정에서 설정합니다. 기존 업로드 파일은 삭제하거나 덮어쓰지 않습니다.
 

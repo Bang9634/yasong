@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -12,6 +13,8 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.bang9634.yasongmuseum.user.dto.DeleteUserRequest;
 import com.bang9634.yasongmuseum.user.entity.User;
@@ -117,7 +120,7 @@ class UserServiceAdministratorGuardTest {
         User admin = user(1L, "admin-one", UserRole.ADMIN);
         when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
         when(repository.findByUsername("admin-one")).thenReturn(Optional.of(admin));
-        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(admin));
+        when(repository.findPasswordHashByIdForUpdate(1L)).thenReturn(Optional.of("hash"));
         when(encoder.matches("correct-password", "hash")).thenReturn(true);
 
         assertThrows(LastAdministratorException.class,
@@ -131,7 +134,7 @@ class UserServiceAdministratorGuardTest {
         User member = user(2L, "member", UserRole.USER);
         when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
         when(repository.findByUsername("member")).thenReturn(Optional.of(member));
-        when(repository.findByIdForUpdate(2L)).thenReturn(Optional.of(member));
+        when(repository.findPasswordHashByIdForUpdate(2L)).thenReturn(Optional.of("hash"));
         when(encoder.matches("correct-password", "hash")).thenReturn(true);
 
         service.deleteUserByUsername("member", deleteRequest("correct-password"));
@@ -157,7 +160,7 @@ class UserServiceAdministratorGuardTest {
         when(repository.findByUsername("member")).thenReturn(Optional.of(member));
         when(encoder.matches("correct-password", "hash")).thenReturn(true);
         when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
-        when(repository.findByIdForUpdate(2L)).thenReturn(Optional.of(member));
+        when(repository.findPasswordHashByIdForUpdate(2L)).thenReturn(Optional.of("hash"));
 
         service.deleteUserByUsername("member", deleteRequest("correct-password"));
 
@@ -165,7 +168,7 @@ class UserServiceAdministratorGuardTest {
         order.verify(repository).findByUsername("member");
         order.verify(encoder).matches("correct-password", "hash");
         order.verify(repository).findAllByRoleForUpdate(UserRole.ADMIN);
-        order.verify(repository).findByIdForUpdate(2L);
+        order.verify(repository).findPasswordHashByIdForUpdate(2L);
         order.verify(repository).delete(member);
     }
 
@@ -176,11 +179,66 @@ class UserServiceAdministratorGuardTest {
         when(repository.findByUsername("member")).thenReturn(Optional.of(member));
         when(encoder.matches("correct-password", "hash")).thenReturn(true);
         when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
-        when(repository.findByIdForUpdate(2L)).thenReturn(Optional.empty());
+        when(repository.findPasswordHashByIdForUpdate(2L)).thenReturn(Optional.empty());
 
         assertThrows(UserNotFoundException.class,
             () -> service.deleteUserByUsername("member", deleteRequest("correct-password")));
         verify(repository, never()).delete(any());
+    }
+
+    @Test
+    void selfDeletionIsRejectedWhenThePasswordChangedAfterVerification() {
+        User admin = user(1L, "admin-one", UserRole.ADMIN);
+        User member = user(2L, "member", UserRole.USER);
+        when(repository.findByUsername("member")).thenReturn(Optional.of(member));
+        when(encoder.matches("correct-password", "hash")).thenReturn(true);
+        when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(admin));
+        when(repository.findPasswordHashByIdForUpdate(2L)).thenReturn(Optional.of("changed-hash"));
+
+        assertThrows(InvalidPasswordException.class,
+            () -> service.deleteUserByUsername("member", deleteRequest("correct-password")));
+        verify(repository, never()).delete(any());
+        verify(encoder, times(1)).matches(any(), any());
+    }
+
+    @Test
+    void auditActionsRunOnlyAfterCommit() {
+        List<String> recorded = new ArrayList<>();
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            UserService.afterCommit(() -> recorded.add("committed"));
+            assertTrue(recorded.isEmpty());
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            }
+            assertTrue(recorded.isEmpty(), "Nothing is recorded when the transaction rolls back.");
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            assertEquals(List.of("committed"), recorded);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void auditActionsRunImmediatelyWithoutATransaction() {
+        List<String> recorded = new ArrayList<>();
+        UserService.afterCommit(() -> recorded.add("immediate"));
+        assertEquals(List.of("immediate"), recorded);
+    }
+
+    @Test
+    void roleChangeDefersItsAuditRecordUntilCommit() {
+        User first = user(1L, "admin-one", UserRole.ADMIN);
+        User second = user(2L, "admin-two", UserRole.ADMIN);
+        when(repository.findAllByRoleForUpdate(UserRole.ADMIN)).thenReturn(List.of(first, second));
+        when(repository.findById(1L)).thenReturn(Optional.of(first));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.updateUserRole(1L, UserRole.USER);
+            assertEquals(1, TransactionSynchronizationManager.getSynchronizations().size());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     private static DeleteUserRequest deleteRequest(String password) {

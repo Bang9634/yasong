@@ -7,6 +7,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.bang9634.yasongmuseum.user.dto.ChangePasswordRequest;
 import com.bang9634.yasongmuseum.user.dto.DeleteUserRequest;
@@ -77,20 +79,27 @@ public class UserService {
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
         // Verify the password before taking the administrator lock so failed attempts never hold it.
-        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+        String verifiedHash = user.getPassword();
+        if (!passwordEncoder.matches(request.getPassword(), verifiedHash)) {
             log.error("Password does not match for user: {}", username);
             throw new InvalidPasswordException("비밀번호가 일치하지 않습니다.");
         }
 
         List<User> administrators = lockAdministrators();
-        // Re-read under lock: the account may have been deleted by another transaction meanwhile.
-        if (userRepository.findByIdForUpdate(user.getId()).isEmpty()) {
-            throw new UserNotFoundException("사용자를 찾을 수 없습니다.");
+        // Re-read under lock: the account may have been deleted, or its password changed, meanwhile.
+        String currentHash = userRepository.findPasswordHashByIdForUpdate(user.getId())
+            .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
+        if (!currentHash.equals(verifiedHash)) {
+            log.error("Password changed during account deletion for user: {}", username);
+            throw new InvalidPasswordException("비밀번호가 일치하지 않습니다.");
         }
         ensureAnotherAdministratorRemains(administrators, user);
         userRepository.delete(user);
-        log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=true",
-            currentActor(), user.getId(), user.getRole());
+        Long targetId = user.getId();
+        UserRole role = user.getRole();
+        String actor = currentActor();
+        afterCommit(() -> log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=true",
+            actor, targetId, role));
     }
 
     @Transactional
@@ -135,8 +144,10 @@ public class UserService {
         user.setRole(newRole);
         userRepository.save(user);
 
-        log.info("Audit: user role changed actor={} targetId={} fromRole={} toRole={}",
-            currentActor(), user.getId(), previousRole, newRole);
+        Long targetId = user.getId();
+        String actor = currentActor();
+        afterCommit(() -> log.info("Audit: user role changed actor={} targetId={} fromRole={} toRole={}",
+            actor, targetId, previousRole, newRole));
         return UserResponse.from(user);
     }
 
@@ -150,8 +161,11 @@ public class UserService {
 
         ensureAnotherAdministratorRemains(administrators, user);
         userRepository.delete(user);
-        log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=false",
-            currentActor(), user.getId(), user.getRole());
+        Long targetId = user.getId();
+        UserRole role = user.getRole();
+        String actor = currentActor();
+        afterCommit(() -> log.info("Audit: user deleted actor={} targetId={} role={} selfDeletion=false",
+            actor, targetId, role));
     }
 
     /**
@@ -177,6 +191,20 @@ public class UserService {
                 currentActor(), target.getId());
             throw new LastAdministratorException("최소 한 명의 최고 관리자 계정이 유지되어야 합니다.");
         }
+    }
+
+    /** Runs {@code action} only once the current transaction commits, or immediately without one. */
+    static void afterCommit(Runnable action) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            action.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                action.run();
+            }
+        });
     }
 
     private static String currentActor() {

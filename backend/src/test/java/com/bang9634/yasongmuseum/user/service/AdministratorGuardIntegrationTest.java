@@ -23,6 +23,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.bang9634.yasongmuseum.user.dto.DeleteUserRequest;
+import com.bang9634.yasongmuseum.user.dto.UpdateUserRequest;
 import com.bang9634.yasongmuseum.user.entity.User;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 import com.bang9634.yasongmuseum.user.exception.LastAdministratorException;
@@ -143,6 +144,38 @@ class AdministratorGuardIntegrationTest {
         }
 
         assertTrue(users.findById(member.getId()).isEmpty());
+        assertEquals(1, adminCount());
+    }
+
+    @Test
+    void aProfileUpdateCommittingAfterPromotionAndDemotionDoesNotRevertTheRole() throws Exception {
+        User admin = save(UserRole.ADMIN, "admin-password");
+        User member = save(UserRole.USER, "member-password");
+        CountDownLatch profileRead = new CountDownLatch(1);
+        CountDownLatch releaseProfile = new CountDownLatch(1);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<?> profileUpdate = executor.submit(() -> transactions.executeWithoutResult(status -> {
+                UpdateUserRequest request = new UpdateUserRequest();
+                request.setName("Renamed member");
+                request.setEmail(member.getEmail());
+                service.updateUserByUsername(member.getUsername(), request);
+                profileRead.countDown();
+                await(releaseProfile);
+            }));
+            try {
+                assertTrue(profileRead.await(10, TimeUnit.SECONDS));
+                service.updateUserRole(member.getId(), UserRole.ADMIN);
+                service.updateUserRole(admin.getId(), UserRole.USER);
+            } finally {
+                releaseProfile.countDown();
+            }
+            profileUpdate.get(10, TimeUnit.SECONDS);
+        }
+
+        User reloaded = users.findById(member.getId()).orElseThrow();
+        assertEquals(UserRole.ADMIN, reloaded.getRole());
+        assertEquals("Renamed member", reloaded.getName());
         assertEquals(1, adminCount());
     }
 

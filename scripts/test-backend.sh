@@ -52,11 +52,17 @@ if [[ -n "$host_port" ]] && ! [[ "$host_port" =~ ^[0-9]+$ && "$host_port" -ge 1 
     fail "invalid --port value: $host_port"
 fi
 
-# The database, profile and signing key are owned by this script. Refuse Maven arguments that
-# would point the tests at another database or configuration.
+# The database, profile and signing key are owned by this script. Refuse Maven arguments or
+# checked-in Maven/JVM config files that would point the tests at another database or configuration.
+overrides='(spring\.(datasource|config|profiles|flyway|application\.json)|SPRING_|DB_(URL|USERNAME|PASSWORD)|jwt\.secret|JWT_SECRET|argLine)'
 for arg in ${maven_args[@]+"${maven_args[@]}"}; do
-    if [[ "$arg" =~ (spring\.(datasource|config|profiles|flyway|application\.json)|SPRING_|DB_(URL|USERNAME|PASSWORD)|jwt\.secret|JWT_SECRET|argLine) ]]; then
+    if [[ "$arg" =~ $overrides ]]; then
         fail "refusing Maven argument that overrides the test database or configuration: $arg"
+    fi
+done
+for config in "$ROOT/backend/.mvn/jvm.config" "$ROOT/backend/.mvn/maven.config"; do
+    if [[ -f "$config" ]] && grep -Eq "$overrides" "$config"; then
+        fail "refusing to run: $config overrides the test database or configuration"
     fi
 done
 
@@ -69,7 +75,9 @@ command -v openssl >/dev/null 2>&1 || fail 'openssl is required to create the te
 while read -r name; do
     case "$name" in SPRING_*|DB_*) unset "$name" ;; esac
 done < <(compgen -e)
-unset JWT_SECRET GA_PROPERTY_ID GA_CREDENTIALS_PATH FILE_UPLOAD_DIR JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS
+# JVM and Maven option variables can carry -D system properties into Maven or the test JVM.
+unset JWT_SECRET GA_PROPERTY_ID GA_CREDENTIALS_PATH FILE_UPLOAD_DIR \
+    JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS MAVEN_OPTS MAVEN_ARGS
 
 # Throwaway credentials, valid only inside this container.
 db_password="test-$(openssl rand -hex 12)"
@@ -77,6 +85,7 @@ root_password="root-$(openssl rand -hex 12)"
 container="yasong-test-db-$(openssl rand -hex 4)"
 upload_dir=$(mktemp -d "${TMPDIR:-/tmp}/yasong-test-uploads.XXXXXX")
 started=false
+maven_pid=""
 
 cleanup() {
     local status=$?
@@ -94,9 +103,18 @@ cleanup() {
     fi
     exit "$status"
 }
+# Forward INT/TERM to Maven's process group, wait for it to stop, then exit so cleanup runs.
+on_signal() {
+    trap '' INT TERM
+    if [[ -n "$maven_pid" ]]; then
+        kill -s "$1" -- "-$maven_pid" 2>/dev/null || kill -s "$1" "$maven_pid" 2>/dev/null || true
+        wait "$maven_pid" 2>/dev/null || true
+    fi
+    exit "$2"
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
 
 printf 'test-backend: starting %s as %s\n' "$MYSQL_IMAGE" "$container" >&2
 started=true
@@ -140,4 +158,12 @@ export AUTH_INTEGRATION_TESTS=true
 export FILE_INTEGRATION_TESTS=true
 
 cd "$ROOT/backend"
-./mvnw -B test ${maven_args[@]+"${maven_args[@]}"}
+# Run Maven in its own process group (job control) so signals to this script are handled here
+# immediately instead of after Maven exits, and are then forwarded to Maven and its forked JVMs.
+set -m
+./mvnw -B test ${maven_args[@]+"${maven_args[@]}"} </dev/null &
+maven_pid=$!
+set +m
+status=0
+wait "$maven_pid" || status=$?
+exit "$status"

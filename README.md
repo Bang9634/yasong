@@ -88,9 +88,9 @@ npm run dev
 
 `scripts/test-backend.sh`는 개발·운영 DB 자격증명 없이 CI와 같은 조건으로 백엔드 테스트를 실행합니다.
 
-- **DB 수명:** 실행마다 `yasong-test-db-<임의값>` 이름의 `mysql:8.4` 컨테이너를 새로 만들고 `127.0.0.1`의 빈 포트에만 연결합니다. 데이터는 컨테이너 내부 tmpfs에만 있으며, 테스트 성공·실패·중단(Ctrl-C) 모두 종료 시 컨테이너를 삭제합니다. 업로드 테스트 파일도 임시 디렉터리에 만들고 함께 삭제합니다.
+- **DB 수명:** 실행마다 `yasong-test-db-<임의값>` 이름의 `mysql:8.4` 컨테이너를 새로 만들고 `127.0.0.1`의 빈 포트에만 연결합니다. 데이터는 컨테이너 내부 tmpfs에만 있으며, 테스트 성공·실패·중단(Ctrl-C, SIGTERM) 모두 종료 시 컨테이너를 삭제합니다. 중단 신호는 실행 중인 Maven과 테스트 JVM에 전달한 뒤 정리합니다. 업로드 테스트 파일도 임시 디렉터리에 만들고 함께 삭제합니다.
 - **테스트 프로필:** CI와 같이 `SPRING_PROFILES_ACTIVE=prod`, `yasongmuseum_ci` DB, 실행마다 새로 만든 DB 비밀번호와 테스트 전용 `JWT_SECRET`을 사용하고 `BOOTSTRAP_INTEGRATION_TESTS`, `AUTH_INTEGRATION_TESTS`, `FILE_INTEGRATION_TESTS`를 켭니다.
-- **격리:** `application-local.properties`와 `.env`를 읽지 않습니다. 호출한 셸의 `SPRING_*`, `DB_*`, `JWT_SECRET` 등은 제거하고, DB·프로필·설정 위치를 바꾸는 Maven 인자(`-Dspring.datasource.*`, `-Dspring.profiles.*`, `-DargLine` 등)는 거부합니다.
+- **격리:** `application-local.properties`와 `.env`를 읽지 않습니다. 호출한 셸의 `SPRING_*`, `DB_*`, `JWT_SECRET`과 `-D` 속성을 전달할 수 있는 `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS`, `_JAVA_OPTIONS`, `MAVEN_OPTS`, `MAVEN_ARGS`는 제거합니다(필요한 JVM 옵션은 스크립트 실행 시 적용되지 않습니다). DB·프로필·설정 위치를 바꾸는 Maven 인자(`-Dspring.datasource.*`, `-Dspring.profiles.*`, `-DargLine` 등)와 그런 값을 담은 `backend/.mvn/jvm.config`·`maven.config`는 거부합니다.
 - **옵션:** 나머지 인자는 `./mvnw -B test` 뒤에 그대로 전달합니다. `--port PORT`로 포트를 고정하고, `--keep-db`로 디버깅용 컨테이너를 남길 수 있습니다. 남긴 컨테이너는 출력된 `docker rm -f -v <이름>`으로 직접 삭제합니다. 비정상 종료로 남은 컨테이너는 `docker ps -a --filter label=yasong.test-db=true`로 찾습니다.
 
 스크립트 없이 `backend/`에서 `./mvnw test`만 실행하면 기본 `local` 프로필이 적용되어, Spring 컨텍스트를 띄우는 테스트가 `application-local.properties`의 개발 DB에 접속하고 환경변수로 켜는 통합 테스트는 건너뜁니다. 개발 DB에 테스트 데이터를 남기지 않으려면 스크립트를 사용합니다. 버그를 수정할 때는 해당 동작의 회귀 테스트를 같은 변경에 추가합니다.

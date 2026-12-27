@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -29,9 +30,16 @@ FAKE_MVNW = '''#!/usr/bin/env python3
 import json, os, sys
 names = ['SPRING_PROFILES_ACTIVE', 'DB_URL', 'DB_USERNAME', 'DB_PASSWORD', 'JWT_SECRET', 'FILE_UPLOAD_DIR',
          'BOOTSTRAP_INTEGRATION_TESTS', 'AUTH_INTEGRATION_TESTS', 'FILE_INTEGRATION_TESTS',
-         'SPRING_CONFIG_ADDITIONAL_LOCATION', 'SPRING_DATASOURCE_URL']
+         'SPRING_CONFIG_ADDITIONAL_LOCATION', 'SPRING_DATASOURCE_URL',
+         'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'MAVEN_OPTS', 'MAVEN_ARGS']
 with open(os.environ['FAKE_LOG'], 'a') as handle:
     handle.write(json.dumps(['mvnw', os.getcwd()] + sys.argv[1:] + [{n: os.environ.get(n) for n in names}]) + '\\n')
+if os.environ.get('FAKE_MVN_PIDS'):
+    import subprocess, time
+    forked = subprocess.Popen(['sleep', '60'])  # stands in for a forked test JVM
+    with open(os.environ['FAKE_MVN_PIDS'], 'w') as handle:
+        handle.write('%d %d' % (os.getpid(), forked.pid))
+    time.sleep(60)
 sys.exit(int(os.environ.get('FAKE_MVN_STATUS', '0')))
 '''
 
@@ -54,7 +62,7 @@ class BackendTestScriptTest(unittest.TestCase):
         docker.chmod(0o755)
         self.log = self.root / 'calls.log'
 
-    def run_script(self, *args, docker=True, **env_overrides):
+    def script_env(self, docker=True, **env_overrides):
         env = dict(os.environ, FAKE_LOG=str(self.log), TMPDIR=str(self.root))
         if docker:
             env['PATH'] = str(self.bin) + os.pathsep + env.get('PATH', '')
@@ -66,6 +74,10 @@ class BackendTestScriptTest(unittest.TestCase):
                 (minimal / tool).symlink_to(shutil.which(tool))
             env['PATH'] = str(minimal)
         env.update(env_overrides)
+        return env
+
+    def run_script(self, *args, docker=True, **env_overrides):
+        env = self.script_env(docker, **env_overrides)
         return subprocess.run([shutil.which('bash'), str(self.root / 'scripts/test-backend.sh'), *args],
                               env=env, capture_output=True, text=True, timeout=60)
 
@@ -109,6 +121,58 @@ class BackendTestScriptTest(unittest.TestCase):
         name = run[run.index('--name') + 1]
         self.assertTrue(name.startswith('yasong-test-db-'))
         self.assertEqual(self.docker_calls('rm'), [['docker', 'rm', '-f', '-v', name]])
+
+    def test_jvm_and_maven_option_variables_do_not_reach_maven(self):
+        injected = '-Dspring.datasource.url=jdbc:mysql://dev.example.invalid/x'
+        process = self.run_script(JAVA_TOOL_OPTIONS=injected, JDK_JAVA_OPTIONS=injected, _JAVA_OPTIONS=injected,
+                                  MAVEN_OPTS=injected, MAVEN_ARGS=injected)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        env = self.maven_call()[-1]
+        for name in ['JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS', 'MAVEN_OPTS', 'MAVEN_ARGS']:
+            self.assertIsNone(env[name], name)
+
+    def test_refuses_maven_config_files_that_redirect_database(self):
+        mvn = self.root / 'backend/.mvn'
+        mvn.mkdir()
+        for name in ['jvm.config', 'maven.config']:
+            with self.subTest(name=name):
+                (mvn / name).write_text('-Dspring.datasource.url=jdbc:mysql://dev.example.invalid/x\n')
+                process = self.run_script()
+                self.assertEqual(process.returncode, 2)
+                self.assertIn(name, process.stderr)
+                (mvn / name).write_text('-Xmx1g\n')
+        self.assertEqual(self.docker_calls('run'), [])
+        self.assertEqual(self.run_script().returncode, 0, 'harmless config files are allowed')
+
+    def test_sigterm_stops_maven_and_removes_container(self):
+        pids_file = self.root / 'maven.pids'
+        env = self.script_env(FAKE_MVN_PIDS=str(pids_file))
+        process = subprocess.Popen([shutil.which('bash'), str(self.root / 'scripts/test-backend.sh')], env=env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(200):
+                if pids_file.exists() and pids_file.read_text():
+                    break
+                process.poll()
+                self.assertIsNone(process.returncode, 'script exited before Maven started')
+                subprocess.run(['sleep', '0.05'])
+            maven_pid, forked_pid = map(int, pids_file.read_text().split())
+            process.send_signal(signal.SIGTERM)
+            self.assertEqual(process.wait(timeout=20), 143)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        for pid in [maven_pid, forked_pid]:
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                subprocess.run(['sleep', '0.05'])
+            else:
+                os.kill(pid, signal.SIGKILL)
+                self.fail(f'process {pid} still running after SIGTERM')
+        self.assertEqual(len(self.docker_calls('rm')), 1)
 
     def test_container_is_removed_and_status_kept_when_tests_fail(self):
         process = self.run_script(FAKE_MVN_STATUS='3')

@@ -3,6 +3,7 @@ package com.bang9634.yasongmuseum.user.entity;
 import java.time.LocalDateTime;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.DynamicUpdate;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -13,6 +14,7 @@ import lombok.Setter;
 @Getter @Setter
 @NoArgsConstructor
 @AllArgsConstructor
+@DynamicUpdate
 public class User {
     
     @Id
@@ -34,6 +36,14 @@ public class User {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private UserRole role = UserRole.USER;
+
+    /**
+     * Must match the value embedded in an access token for that token to be accepted.
+     * Only changed through {@code UserRepository#incrementTokenVersion} so that concurrent
+     * updates cannot overwrite each other's increments.
+     */
+    @Column(name = "token_version", nullable = false, updatable = false)
+    private int tokenVersion = 0;
 
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

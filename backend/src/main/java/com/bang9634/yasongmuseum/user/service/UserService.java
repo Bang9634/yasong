@@ -96,6 +96,7 @@ public class UserService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+        userRepository.incrementTokenVersion(user.getId());
 
         log.info("Password changed successfully: {}", username);
     }
@@ -116,8 +117,11 @@ public class UserService {
         User user = userRepository.findById(id)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
         
-        user.setRole(newRole);
-        userRepository.save(user);
+        if (user.getRole() != newRole) {
+            user.setRole(newRole);
+            userRepository.save(user);
+            userRepository.incrementTokenVersion(user.getId());
+        }
 
         log.info("User role updated successfully: {} - {}", user.getUsername(), newRole);
         return UserResponse.from(user);

@@ -20,6 +20,37 @@ export const getFullImageUrl = (url: string): string => {
 };
 
 /**
+ * 인증 실패(401) 공통 처리: 저장된 로그인 정보를 지우고 로그인 페이지로 이동
+ */
+const handleUnauthorized = (): never => {
+  localStorage.removeItem('token');
+  localStorage.removeItem('user');
+
+  alert('로그인 세션이 만료되었습니다. 다시 로그인해주세요.');
+  window.location.href = '/login';
+
+  throw new Error('로그인 세션이 만료되었습니다.');
+};
+
+/**
+ * JSON이 아닌 요청(FormData 업로드 등)을 위한 인증 fetch.
+ * 저장된 토큰으로 Authorization 헤더를 붙이고, 401이면 apiCall과 같은 방식으로 처리한다.
+ */
+export const authorizedFetch = async (url: string, options: RequestInit = {}): Promise<Response> => {
+  const headers = new Headers(options.headers);
+  const token = localStorage.getItem('token');
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) {
+    handleUnauthorized();
+  }
+  return response;
+};
+
+/**
  * API 호출 헬퍼 함수
  */
 export const apiCall = async (endpoint: string, options: ApiCallOptions = {}): Promise<any> => {
@@ -54,15 +85,7 @@ export const apiCall = async (endpoint: string, options: ApiCallOptions = {}): P
       if (response.status === 401) {
         // 로그인 API 호출이 아닌 경우에만 자동 로그아웃
         if (!endpoint.includes('/auth/login')) {
-          // 토큰과 사용자 정보 삭제
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-          
-          // 로그인 페이지로 리다이렉트
-          alert('로그인 세션이 만료되었습니다. 다시 로그인해주세요.');
-          window.location.href = '/login';
-          
-          throw new Error('로그인 세션이 만료되었습니다.');
+          handleUnauthorized();
         }
       }
       

@@ -1,5 +1,5 @@
 import type { ExhibitionType } from '../exhibitionTypes';
-import { apiCall, API_BASE_URL } from './client';
+import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
 /**
  * Exhibition API
@@ -98,12 +98,8 @@ export const exhibitionAPI = {
     formData.append('data', jsonBlob);
     formData.append('image', imageFile);
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/exhibitions`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/exhibitions`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -135,12 +131,8 @@ export const exhibitionAPI = {
       formData.append('image', imageFile);
     }
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/exhibitions/${id}`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/exhibitions/${id}`, {
       method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 

@@ -45,6 +45,7 @@ jobs:
       DB_USERNAME: ci
       DB_PASSWORD: ci-test-only
       BOOTSTRAP_INTEGRATION_TESTS: 'true'
+      AUTH_INTEGRATION_TESTS: 'true'
       FILE_INTEGRATION_TESTS: 'true'
       NAVER_MAP_CLIENT_ID: ${{ vars.NAVER_MAP_CLIENT_ID }}
     steps:

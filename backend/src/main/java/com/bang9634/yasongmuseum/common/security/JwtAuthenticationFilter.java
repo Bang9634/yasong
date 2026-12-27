@@ -5,13 +5,13 @@ import java.util.List;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import com.bang9634.yasongmuseum.user.entity.UserRole;
+import com.bang9634.yasongmuseum.user.entity.User;
+import com.bang9634.yasongmuseum.user.repository.UserRepository;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -22,11 +22,16 @@ import lombok.RequiredArgsConstructor;
 /**
  * JWT Authentication Filter
  * Intercepts requests to validate JWT tokens and set authentication context.
+ *
+ * <p>A token is accepted only while the account it was issued for still exists with the same
+ * username and token version. Authorities come from the stored role, so role, password and
+ * account changes take effect immediately instead of at token expiry.
  */
 @Component
 @RequiredArgsConstructor
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final JwtTokenProvider jwtTokenProvider;
+    private final UserRepository userRepository;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
@@ -34,20 +39,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException{
         String token = resolveToken(request);
 
-        if (token != null && jwtTokenProvider.validateToken(token)) {
-            String username = jwtTokenProvider.getUsername(token);
-            UserRole role = jwtTokenProvider.getRole(token);
-
-            List<GrantedAuthority> authorities = List.of(
-                new SimpleGrantedAuthority(role.getAuthority())
-            );
-
-            Authentication auth = new UsernamePasswordAuthenticationToken(
-                username, null, authorities
-            );
-            SecurityContextHolder.getContext().setAuthentication(auth);
+        if (token != null) {
+            jwtTokenProvider.parse(token)
+                .flatMap(identity -> userRepository.findById(identity.userId())
+                    .filter(user -> user.getUsername().equals(identity.username())
+                        && user.getTokenVersion() == identity.tokenVersion()))
+                .ifPresent(this::authenticate);
         }
         filterChain.doFilter(request, response);
+    }
+
+    private void authenticate(User user) {
+        Authentication auth = new UsernamePasswordAuthenticationToken(
+            user.getUsername(), null,
+            List.of(new SimpleGrantedAuthority(user.getRole().getAuthority()))
+        );
+        SecurityContextHolder.getContext().setAuthentication(auth);
     }
 
     /**

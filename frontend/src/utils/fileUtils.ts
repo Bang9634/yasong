@@ -1,3 +1,5 @@
+import { authorizedFetch } from '@/utils/api/client';
+
 /**
  * 파일 크기 포맷팅
  */
@@ -54,13 +56,10 @@ export const downloadFile = async (
       console.log('다운로드 URL:', downloadUrl);
     }
 
-    const headers: Record<string, string> = {};
-    const token = options.withAuth ? localStorage.getItem('token') : null;
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(downloadUrl, { headers });
+    // 인증 다운로드는 다른 API 호출과 같이 401이면 로그아웃 처리한다.
+    const response = options.withAuth
+      ? await authorizedFetch(downloadUrl)
+      : await fetch(downloadUrl);
 
     if (import.meta.env.DEV) {
       console.log('응답 상태:', response.status, response.statusText);

@@ -268,13 +268,25 @@ sudo RESTORE_AGE_IDENTITY_FILE=/root/<개인키 파일> /usr/local/lib/yasong-ar
 
 1. 원인을 확인하고 서비스를 멈춥니다: `sudo systemctl stop yasong-art-gallery.service`.
 2. 손상됐더라도 현재 상태를 먼저 백업합니다(`sudo systemctl start yasong-art-gallery-backup.service`). 되돌릴 근거와 조사 자료가 됩니다.
-3. 복구 시점의 백업을 고르고 새 이름으로 복원합니다. 업로드는 같은 파일시스템의 형제 디렉토리로 복원하면 이후 교체가 이름 변경만으로 끝납니다.
+3. 복구 시점의 백업을 고르고 새 이름으로 복원합니다. 업로드는 같은 파일시스템의 형제 디렉토리로 복원하면 이후 교체가 이름 변경만으로 끝납니다. 복원 계정(`restore-mysql.cnf`)은 리허설 DB에만 권한이 있으므로, 복원 전에 새 대상 DB 권한을 줍니다. 복원 옵션 파일이 운영 MySQL 서버를 가리켜야 합니다(리허설용으로 별도 인스턴스를 가리키고 있다면 운영 서버용 복구 옵션 파일을 따로 만들어 `RESTORE_MYSQL_DEFAULTS_FILE`로 지정합니다).
+
+   ```sql
+   GRANT ALL PRIVILEGES ON `<운영 DB 이름>_restored_<날짜>`.* TO 'yasong_restore'@'localhost';
+   ```
 
    ```bash
    sudo /usr/local/lib/yasong-art-gallery/restore.sh \
        --target-db <운영 DB 이름>_restored_<날짜> \
        --target-upload-dir /home/yasong-art-gallery/uploads.restored-<날짜> \
        /var/backups/yasong-art-gallery/<백업 이름>
+   # 운영 서버용 복구 옵션 파일을 따로 쓰는 경우
+   sudo RESTORE_MYSQL_DEFAULTS_FILE=/etc/yasong-art-gallery/recovery-mysql.cnf /usr/local/lib/yasong-art-gallery/restore.sh ...
+   ```
+
+   복원과 검증이 끝나면 복원 계정의 권한을 회수합니다. 새 DB가 운영 DB가 되므로 복원 계정이 계속 쓰기 권한을 갖지 않게 합니다.
+
+   ```sql
+   REVOKE ALL PRIVILEGES ON `<운영 DB 이름>_restored_<날짜>`.* FROM 'yasong_restore'@'localhost';
    ```
 
 4. 검증 출력을 확인한 뒤 전환합니다. 앱 DB 계정에 새 DB 권한을 주고 `.env`의 `DB_URL` DB 이름을 새 DB로 바꿉니다(MySQL은 DB 이름 변경을 지원하지 않으므로 기존 DB를 덮지 않고 전환하는 방식을 기본으로 합니다). 업로드는 기존 디렉토리를 옆으로 옮기고 복원본을 제자리로 옮깁니다.

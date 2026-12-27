@@ -224,6 +224,18 @@ exec "{real_tar}" "$@"
         self.assertIn("archiving the upload directory failed", result.stderr)
         self.assertEqual(self.complete_backups(), [old])
 
+    def test_hard_linked_uploads_are_counted_and_restored_as_files(self):
+        os.link(self.uploads / "images/b.jpg", self.uploads / "images/b-copy.jpg")
+        backup = self.backup()
+        manifest = dict(line.split("=", 1) for line in (backup / "manifest.txt").read_text().splitlines())
+        self.assertEqual(manifest["upload_files"], "4")
+        self.assertEqual(len(self.archived_regular_files(backup)), 4)
+        result = self.run_script(RESTORE, str(backup))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Upload files: 4 restored, 4 in manifest", result.stdout)
+        target = self.base / "restore" / backup.name / "uploads"
+        self.assertEqual((target / "images/b-copy.jpg").read_bytes(), b"jpg-b")
+
     def test_readable_option_file_is_rejected_before_connecting(self):
         self.option_file.chmod(0o644)
         result = self.run_script(BACKUP)

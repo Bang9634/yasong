@@ -163,7 +163,7 @@ rm -f -- "$LIST.typed"
 # other failure, such as permission denied, still fails the backup.
 set +e
 tar --create --file=- --directory="$UPLOAD_REAL" --no-recursion --null --files-from="$LIST" \
-    --ignore-failed-read --verbose --verbose --index-file="$INDEX" 2>"$TAR_ERRORS" \
+    --hard-dereference --ignore-failed-read --verbose --verbose --index-file="$INDEX" 2>"$TAR_ERRORS" \
     | gzip -c | encrypt >"$WORK/$UPLOAD_FILE"
 statuses=("${PIPESTATUS[@]}")
 set -e
@@ -173,6 +173,8 @@ if (( statuses[0] > 1 || statuses[1] != 0 || statuses[2] != 0 )) || [[ -n "$unex
     fail 'archiving the upload directory failed'
 fi
 # The recorded count comes from tar's own listing of what it archived, so manifest == archive.
+# --hard-dereference stores every hard-linked path as a regular file entry, matching the restored
+# tree that restore.sh counts with find -type f.
 UPLOAD_FILES=$(grep -c '^-' "$INDEX" || true)
 VANISHED=$(( LISTED_FILES - UPLOAD_FILES ))
 if (( VANISHED > 0 )); then

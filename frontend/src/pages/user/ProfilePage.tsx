@@ -154,12 +154,10 @@ export function ProfilePage() {
         currentPassword: passwordData.currentPassword,
         newPassword: passwordData.newPassword,
       });
-      alert('비밀번호가 변경되었습니다.');
-      setPasswordData({
-        currentPassword: '',
-        newPassword: '',
-        newPasswordConfirm: '',
-      });
+      // 비밀번호 변경 시 기존 로그인 토큰은 서버에서 더 이상 유효하지 않으므로 다시 로그인한다.
+      alert('비밀번호가 변경되었습니다. 새 비밀번호로 다시 로그인해주세요.');
+      logout();
+      navigate('/login');
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : '비밀번호 변경에 실패했습니다.';
       alert(`실패\n\n${errorMessage}`);

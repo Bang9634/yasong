@@ -2,6 +2,7 @@ package com.bang9634.yasongmuseum.common.exception;
 
 import java.util.stream.Collectors;
 
+import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -9,6 +10,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 import com.bang9634.yasongmuseum.auth.exception.TooManyLoginAttemptsException;
 import com.bang9634.yasongmuseum.common.dto.ErrorResponse;
@@ -61,6 +64,43 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
     }
     
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleMethodValidationException(
+        HandlerMethodValidationException ex,
+        WebRequest request) {
+
+        String message = ex.getParameterValidationResults().stream()
+            .flatMap(result -> result.getResolvableErrors().stream())
+            .map(MessageSourceResolvable::getDefaultMessage)
+            .collect(Collectors.joining(", "));
+
+        log.warn("Validation Error: {}", message);
+
+        return badRequest(message, request);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ErrorResponse> handleTypeMismatchException(
+        MethodArgumentTypeMismatchException ex,
+        WebRequest request) {
+
+        String message = ex.getName() + " 값의 형식이 올바르지 않습니다.";
+        log.warn("Validation Error: {}", message);
+
+        return badRequest(message, request);
+    }
+
+    private ResponseEntity<ErrorResponse> badRequest(String message, WebRequest request) {
+        ErrorResponse errorResponse = ErrorResponse.builder()
+            .status(HttpStatus.BAD_REQUEST.value())
+            .error("Validation Failed")
+            .message(message)
+            .path(request.getDescription(false).replace("uri=", ""))
+            .build();
+
+        return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
+    }
+
     @ExceptionHandler(TooManyLoginAttemptsException.class)
     public ResponseEntity<ErrorResponse> handleTooManyLoginAttemptsException(
         TooManyLoginAttemptsException ex,

@@ -43,7 +43,7 @@ nvm을 사용한다면 `nvm install`과 `nvm use`로 Node.js 버전을 맞춥니
 cp -n backend/src/main/resources/application-local.properties.example backend/src/main/resources/application-local.properties
 ```
 
-복사한 파일의 DB 주소·계정·비밀번호를 개발 환경에 맞춥니다. `jwt.secret=${JWT_SECRET}` 설정은 유지합니다. 기존 로컬 파일은 덮어쓰지 않으며, 설정 파일과 실제 비밀값은 커밋하지 않습니다.
+복사한 파일의 DB 주소·계정·비밀번호를 개발 환경에 맞춥니다. `jwt.secret=${JWT_SECRET}` 설정은 유지합니다. JWT 키는 모든 프로필에서 시작 시 검사하며, 비어 있거나 표준 Base64가 아니거나 디코딩 결과가 32바이트 미만이면 백엔드가 시작되지 않습니다. 기존 로컬 파일은 덮어쓰지 않으며, 설정 파일과 실제 비밀값은 커밋하지 않습니다.
 
 ### 3. 백엔드와 프론트엔드 실행
 

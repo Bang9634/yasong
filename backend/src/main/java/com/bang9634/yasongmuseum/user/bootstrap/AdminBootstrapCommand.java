@@ -29,6 +29,8 @@ import jakarta.validation.Validator;
 
 public final class AdminBootstrapCommand {
     public static final String OPTION = "--bootstrap-admin";
+    /** Name of the property source holding this command's settings; startup validation detects the mode by it. */
+    public static final String PROPERTY_SOURCE_NAME = "admin-bootstrap";
 
     private AdminBootstrapCommand() {
     }
@@ -104,7 +106,7 @@ public final class AdminBootstrapCommand {
         settings.put("logging.file.name", "");
         settings.put("logging.file.path", "");
         StandardEnvironment environment = new StandardEnvironment();
-        environment.getPropertySources().addFirst(new MapPropertySource("admin-bootstrap", settings));
+        environment.getPropertySources().addFirst(new MapPropertySource(PROPERTY_SOURCE_NAME, settings));
         SpringApplication application = new SpringApplication(BootstrapConfiguration.class);
         application.setEnvironment(environment);
         application.setWebApplicationType(WebApplicationType.NONE);

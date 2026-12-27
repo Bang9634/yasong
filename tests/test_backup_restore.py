@@ -171,14 +171,58 @@ exit $status
         self.assertTrue((self.base / "late-added").exists())
         [backup] = self.complete_backups()
         manifest = dict(line.split("=", 1) for line in (backup / "manifest.txt").read_text().splitlines())
-        members = subprocess.run(["tar", "-tvzf", str(backup / "uploads.tar.gz")],
-                                 capture_output=True, text=True, check=True).stdout.splitlines()
-        archived_files = [line for line in members if line.startswith("-")]
-        self.assertEqual(int(manifest["upload_files"]), len(archived_files))
+        self.assertEqual(int(manifest["upload_files"]), len(self.archived_regular_files(backup)))
         (self.bin / "find").unlink()
         result = self.run_script(RESTORE, str(backup))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Restore verification passed.", result.stdout)
+
+    def archived_regular_files(self, backup):
+        members = subprocess.run(["tar", "-tvzf", str(backup / "uploads.tar.gz")],
+                                 capture_output=True, text=True, check=True).stdout.splitlines()
+        return [line for line in members if line.startswith("-")]
+
+    def test_file_removed_after_scan_is_skipped_with_warning_and_backup_succeeds(self):
+        # A tar wrapper deletes a scanned file just before archiving, as the application's cleanup
+        # job may do at any time.
+        real_tar = subprocess.run(["sh", "-c", "command -v tar"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        victim = self.uploads / "images/b.jpg"
+        (self.bin / "tar").write_text(f"""#!/bin/sh
+case " $* " in *" --create "*) rm -f "{victim}" ;; esac
+exec "{real_tar}" "$@"
+""")
+        (self.bin / "tar").chmod(0o755)
+        result = self.run_script(BACKUP)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 upload file(s) were removed while the backup ran", result.stderr)
+        self.assertFalse(victim.exists())
+        [backup] = self.complete_backups()
+        manifest = dict(line.split("=", 1) for line in (backup / "manifest.txt").read_text().splitlines())
+        archived = self.archived_regular_files(backup)
+        self.assertEqual(manifest["upload_files"], "2")
+        self.assertEqual(manifest["upload_files_vanished"], "1")
+        self.assertEqual(int(manifest["upload_files"]), len(archived))
+        self.assertFalse(any(line.endswith("./images/b.jpg") for line in archived))
+        (self.bin / "tar").unlink()
+        result = self.run_script(RESTORE, str(backup))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Upload files: 2 restored, 2 in manifest", result.stdout)
+
+    def test_unreadable_upload_file_still_fails_the_backup(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can read files regardless of mode")
+        old = self.backup()
+        unreadable = self.uploads / "images/notices/a.png"
+        unreadable.chmod(0)
+        try:
+            result = self.run_script(BACKUP)
+        finally:
+            unreadable.chmod(0o644)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Permission denied", result.stderr)
+        self.assertIn("archiving the upload directory failed", result.stderr)
+        self.assertEqual(self.complete_backups(), [old])
 
     def test_readable_option_file_is_rejected_before_connecting(self):
         self.option_file.chmod(0o644)

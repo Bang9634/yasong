@@ -149,16 +149,39 @@ fi
 # --- uploads -------------------------------------------------------------------------------------
 UPLOAD_FILE="uploads.tar.gz$SUFFIX"
 LIST="$WORK/.upload-list"
-# One scan fixes the member list; the recorded count is derived from that same list, so it always
-# matches the archive even when files are added meanwhile. Each record is "<type><path>".
+INDEX="$WORK/.upload-index"
+TAR_ERRORS="$WORK/.upload-errors"
+# One scan fixes the member list. Each record is "<type><path>"; files added later are not archived.
 (cd -- "$UPLOAD_REAL" && find . \( -type d -o -type f \) -printf '%y%p\0') >"$LIST.typed" \
     || fail 'could not list upload files'
-UPLOAD_FILES=$(grep -zc '^f' "$LIST.typed" || true)
+LISTED_FILES=$(grep -zc '^f' "$LIST.typed" || true)
 sed -z 's/^.//' "$LIST.typed" >"$LIST" || fail 'could not list upload files'
 rm -f -- "$LIST.typed"
+# The application may delete queued files at any time, so a listed file can disappear before tar
+# reads it. --ignore-failed-read turns every read failure into a warning; the warnings are then
+# checked so that only "no such file" (vanished) and "changed while reading" are tolerated and any
+# other failure, such as permission denied, still fails the backup.
+set +e
 tar --create --file=- --directory="$UPLOAD_REAL" --no-recursion --null --files-from="$LIST" \
-    | gzip -c | encrypt >"$WORK/$UPLOAD_FILE" || fail 'archiving the upload directory failed'
-rm -f -- "$LIST"
+    --ignore-failed-read --verbose --verbose --index-file="$INDEX" 2>"$TAR_ERRORS" \
+    | gzip -c | encrypt >"$WORK/$UPLOAD_FILE"
+statuses=("${PIPESTATUS[@]}")
+set -e
+unexpected=$(grep -v -E ': (Warning: Cannot (stat|open): No such file or directory|File removed before we read it|file changed as we read it)$' "$TAR_ERRORS" || true)
+if (( statuses[0] > 1 || statuses[1] != 0 || statuses[2] != 0 )) || [[ -n "$unexpected" ]]; then
+    [[ -n "$unexpected" ]] && printf '%s\n' "$unexpected" | head -n 20 >&2
+    fail 'archiving the upload directory failed'
+fi
+# The recorded count comes from tar's own listing of what it archived, so manifest == archive.
+UPLOAD_FILES=$(grep -c '^-' "$INDEX" || true)
+VANISHED=$(( LISTED_FILES - UPLOAD_FILES ))
+if (( VANISHED > 0 )); then
+    echo "Warning: $VANISHED upload file(s) were removed while the backup ran and are not in the archive" >&2
+fi
+if grep -q 'file changed as we read it$' "$TAR_ERRORS"; then
+    echo "Warning: $(grep -c 'file changed as we read it$' "$TAR_ERRORS") upload file(s) changed while being archived" >&2
+fi
+rm -f -- "$LIST" "$INDEX" "$TAR_ERRORS"
 FINISHED=$(date -u +%s)
 WINDOW=$(( FINISHED - DUMP_STARTED ))
 if (( WINDOW > BACKUP_MAX_WINDOW_SECONDS )); then
@@ -177,6 +200,7 @@ db_file=$DB_FILE
 upload_dir=$UPLOAD_REAL
 upload_file=$UPLOAD_FILE
 upload_files=$UPLOAD_FILES
+upload_files_vanished=$VANISHED
 encryption=$([[ -n "$SUFFIX" ]] && echo age || echo none)
 release_id=$RELEASE_ID
 jar_sha256=$JAR_SHA256

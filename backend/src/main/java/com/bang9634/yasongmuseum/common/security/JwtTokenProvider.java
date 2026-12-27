@@ -2,6 +2,7 @@ package com.bang9634.yasongmuseum.common.security;
 
 import java.util.Arrays;
 import java.util.Date;
+import java.util.Optional;
 
 import javax.crypto.SecretKey;
 
@@ -15,6 +16,7 @@ import com.bang9634.yasongmuseum.common.config.InvalidStartupConfigurationExcept
 import com.bang9634.yasongmuseum.common.config.StartupProperties;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
@@ -23,15 +25,21 @@ import io.jsonwebtoken.security.Keys;
 /**
  * JWT Token Provider
  * Responsible for creating and validating JWT tokens.
- * 
- * @apiNote Token includes username as subject and userId as a claim.
- * The signing key is validated and built once at startup. The bean is eager even though the
- * application enables lazy initialization, so an invalid key stops startup instead of failing
- * at the first login.
+ *
+ * @apiNote Token includes username as subject and userId/tokenVersion as claims.
+ *          The role claim is informational only; authorization uses the stored role.
+ *          The signing key is validated and built once at startup. The bean is eager even though
+ *          the application enables lazy initialization, so an invalid key stops startup instead
+ *          of failing at the first login.
  */
 @Component
 @Lazy(false)
 public class JwtTokenProvider {
+
+    static final String USER_ID_CLAIM = "userId";
+    static final String TOKEN_VERSION_CLAIM = "tokenVersion";
+    static final String ROLE_CLAIM = "role";
+
     /** HS256 requires a key of at least 256 bits. */
     static final int MINIMUM_KEY_BYTES = 32;
 
@@ -96,48 +104,52 @@ public class JwtTokenProvider {
         return signingKey;
     }
 
-    public String createToken(String username, Long userId, UserRole role) {
+    public String createToken(String username, Long userId, UserRole role, int tokenVersion) {
         Date now = new Date();
         Date validity = new Date(now.getTime() + validityInMilliseconds);
 
         return Jwts.builder()
                 .subject(username)
-                .claim("userId", userId)
-                .claim("role", role.name())
+                .claim(USER_ID_CLAIM, userId)
+                .claim(ROLE_CLAIM, role.name())
+                .claim(TOKEN_VERSION_CLAIM, tokenVersion)
                 .issuedAt(now)
                 .expiration(validity)
                 .signWith(getSigningKey(), Jwts.SIG.HS256)
                 .compact();
     }
 
-    public String getUsername(String token) {
-        return Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload()
-                .getSubject();
-    }
-
-    public UserRole getRole(String token) {
-        String role = (String) Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
-                .parseSignedClaims(token)
-                .getPayload()
-                .get("role", String.class);
-        return UserRole.valueOf(role);
-    }
-
-    public boolean validateToken(String token) {
+    /**
+     * Verifies the signature and expiry and extracts the account identity.
+     *
+     * @return the identity, or empty if the token is invalid or lacks a required claim
+     */
+    public Optional<TokenIdentity> parse(String token) {
         try {
-            Jwts.parser()
-                .verifyWith(getSigningKey())
-                .build()
-                .parseSignedClaims(token);
-            return true;
+            Claims claims = Jwts.parser()
+                    .verifyWith(getSigningKey())
+                    .build()
+                    .parseSignedClaims(token)
+                    .getPayload();
+            String username = claims.getSubject();
+            Long userId = wholeNumber(claims.get(USER_ID_CLAIM));
+            Long tokenVersion = wholeNumber(claims.get(TOKEN_VERSION_CLAIM));
+            if (username == null || userId == null || tokenVersion == null) {
+                return Optional.empty();
+            }
+            return Optional.of(new TokenIdentity(username, userId, tokenVersion));
         } catch (JwtException | IllegalArgumentException e) {
-            return false;
+            return Optional.empty();
         }
+    }
+
+    private static Long wholeNumber(Object value) {
+        if (value instanceof Integer || value instanceof Long) {
+            return ((Number) value).longValue();
+        }
+        return null;
+    }
+
+    public record TokenIdentity(String username, long userId, long tokenVersion) {
     }
 }

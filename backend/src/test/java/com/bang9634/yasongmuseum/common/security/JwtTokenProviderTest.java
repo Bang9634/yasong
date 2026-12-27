@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -116,11 +117,9 @@ class JwtTokenProviderTest {
     @Test
     void aValidKeySignsAndVerifiesTokens() {
         JwtTokenProvider provider = new JwtTokenProvider(randomKey(32), 60000);
-        String token = provider.createToken("tester", 7L, UserRole.ADMIN);
-        assertTrue(provider.validateToken(token));
-        assertEquals("tester", provider.getUsername(token));
-        assertEquals(UserRole.ADMIN, provider.getRole(token));
-        assertFalse(new JwtTokenProvider(randomKey(64), 60000).validateToken(token));
+        String token = provider.createToken("tester", 7L, UserRole.ADMIN, 3);
+        assertEquals(Optional.of(new JwtTokenProvider.TokenIdentity("tester", 7L, 3L)), provider.parse(token));
+        assertTrue(new JwtTokenProvider(randomKey(64), 60000).parse(token).isEmpty());
     }
 
     @Test

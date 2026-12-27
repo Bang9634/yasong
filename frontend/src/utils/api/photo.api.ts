@@ -1,4 +1,4 @@
-import { apiCall, API_BASE_URL } from './client';
+import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
 /**
  * Photo API
@@ -49,12 +49,8 @@ export const photoAPI = {
     formData.append('data', jsonBlob);
     formData.append('image', imageFile);
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/photos`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/photos`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -82,12 +78,8 @@ export const photoAPI = {
       formData.append('image', imageFile);
     }
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/photos/${id}`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/photos/${id}`, {
       method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -103,11 +95,9 @@ export const photoAPI = {
    * 사진 자료 삭제 (관리자)
    */
   deletePhoto: async (id: number) => {
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/photos/${id}`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/photos/${id}`, {
       method: 'DELETE',
       headers: {
-        'Authorization': `Bearer ${token}`,
         'Content-Type': 'application/json'
       }
     });

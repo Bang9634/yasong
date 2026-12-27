@@ -1,4 +1,4 @@
-import { apiCall, API_BASE_URL } from './client';
+import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
 /**
  * 공지사항 API
@@ -154,16 +154,10 @@ export const noticeAPI = {
     const formData = new FormData();
     formData.append('file', file);
 
-    const token = localStorage.getItem('token');
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
 
     const url = `${API_BASE_URL}/api/management/notices/${noticeId}/attachments`;
-    const response = await fetch(url, {
+    const response = await authorizedFetch(url, {
       method: 'POST',
-      headers,
       body: formData,
     });
 
@@ -203,16 +197,10 @@ export const noticeAPI = {
     const formData = new FormData();
     formData.append('file', file);
 
-    const headers: Record<string, string> = {};
-    const token = localStorage.getItem('token');
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
 
     const url = `${API_BASE_URL}/api/management/notices/upload-image`;
-    const response = await fetch(url, {
+    const response = await authorizedFetch(url, {
       method: 'POST',
-      headers,
       body: formData,
     });
 

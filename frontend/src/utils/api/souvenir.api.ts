@@ -1,4 +1,4 @@
-import { apiCall, API_BASE_URL } from './client';
+import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
 /**
  * 기념품 API
@@ -40,12 +40,8 @@ export const souvenirAPI = {
     formData.append('data', jsonBlob);
     formData.append('image', imageFile);
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/souvenirs`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/souvenirs`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -76,12 +72,8 @@ export const souvenirAPI = {
       formData.append('image', imageFile);
     }
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/souvenirs/${id}`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/souvenirs/${id}`, {
       method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 

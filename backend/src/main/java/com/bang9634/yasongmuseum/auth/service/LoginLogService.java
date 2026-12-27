@@ -40,7 +40,7 @@ public class LoginLogService {
             .build();
         
         loginLogRepository.save(loginLog);
-        log.info("Logged successful login for username: {}", user.getUsername());
+        log.debug("Recorded successful login: userId={}", user.getId());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -58,7 +58,7 @@ public class LoginLogService {
             .build();
 
         loginLogRepository.save(loginLog);
-        log.info("Logged failed login for username: {}. Reason: {}", username, reason);
+        log.debug("Recorded failed login: reason={}", reason);
     }
 
     /**

@@ -175,6 +175,44 @@ curl -I https://your-domain.example
 
 Certbot 설치 방식에 따라 갱신 작업 이름과 실행 방식이 다르므로 기존 timer 또는 스케줄을 확인합니다. 인증서 만료·DNS·HTTP 검증 실패 시 Nginx 로그와 Certbot 로그를 확인합니다. [갱신 공식 문서](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)
 
+## 애플리케이션 로그와 보존
+
+앱은 Spring Boot 기본 Logback 하나만 사용하며 콘솔(표준 출력)에만 기록합니다. `logging.file.*`를 설정하지 않으므로 로그 파일을 직접 만들거나 회전하지 않고, systemd unit의 `StandardOutput=journal`/`StandardError=journal`에 따라 journald에 저장됩니다. `/home/yasong-art-gallery/logs`는 JVM heap dump 경로로만 쓰입니다. `prod` 프로필의 기본 수준은 root `WARN`, 애플리케이션 패키지 `INFO`입니다.
+
+각 로그 줄에는 `[요청 ID]`가 붙고, 같은 값이 응답의 `X-Request-Id` 헤더로 반환됩니다. 요청에 영문·숫자·`.`·`_`·`-`로 이루어진 8~64자의 `X-Request-Id`가 있으면 그 값을 쓰고, 없거나 형식이 다르면 새로 생성합니다. 오류 문의를 받으면 브라우저 개발자 도구에서 확인한 헤더 값으로 해당 요청의 로그를 찾습니다.
+
+```bash
+sudo journalctl -u yasong-art-gallery.service --since "1 hour ago" --grep '<요청 ID>' --no-pager
+```
+
+Nginx access log와 연결하려면 앱으로 프록시하는 각 `location`에 `proxy_set_header X-Request-Id $request_id;`를 추가하고 `log_format`에 `$request_id`를 넣을 수 있습니다. 이 설정은 선택 사항이며 저장소의 Nginx 템플릿에는 포함하지 않았습니다.
+
+기록 범위는 다음과 같습니다.
+
+- 일반 작업 로그는 사용자·리소스의 숫자 ID, 역할, 건수 위주로 남깁니다. 아이디·이메일·클라이언트 주소·원본 파일명·텍스트 설정 값은 `INFO` 이상에 기록하지 않습니다.
+- 관리자 감사 로그(권한 변경, 계정 삭제, 마지막 관리자 제거 거부)는 행위자 아이디(`actor`)와 대상 ID·역할을 기록합니다.
+- 로그인 시도 제한이 시작되는 순간에만 `WARN` `Login block started` 한 줄을 남깁니다. 차단 종류(`key=ip`/`key=username`), 그 시도를 보낸 클라이언트 주소(`request.getRemoteAddr()`), 차단 시간이 포함되며 아이디는 포함하지 않습니다. 차단 중에 거부된 시도는 다시 기록하지 않습니다.
+- 로그인 성공·실패의 아이디·클라이언트 주소·브라우저 정보는 애플리케이션 로그가 아니라 DB의 `login_logs` 테이블에 저장됩니다. 앱은 이 테이블을 자동으로 정리하지 않으므로 보존 기간은 운영 정책으로 정하고 DB 관리자가 정리합니다.
+- 예상하지 못한 서버 오류(500)는 진단을 위해 예외 stack trace를 `ERROR`로 기록합니다. 예외 메시지에 입력값 일부가 포함될 수 있으므로 journal 열람 권한을 제한합니다.
+
+journal은 root와 `adm`·`systemd-journal` 그룹만 읽을 수 있습니다. 앱 실행 계정과 배포 계정을 이 그룹에 추가하지 않습니다. heap dump(`logs/heapdump.hprof`)에는 메모리의 개인정보와 비밀값이 포함될 수 있고 자동 회전되지 않습니다. 같은 이름의 파일이 있으면 JVM이 새 dump를 쓰지 않으므로, 분석 후 안전하게 옮기거나 삭제합니다.
+
+journald의 보존 용량·기간은 서버 전체 설정입니다. 기본값은 저장 위치 파일시스템 크기의 일부(최대 4G)까지 보존하며 기간 제한이 없습니다. 보존 정책을 명시하려면 서버 관리자가 drop-in을 추가합니다. 아래 값은 예시이며 디스크 여유와 운영 정책에 맞게 정합니다. 이 저장소의 배포 스크립트는 journald 설정을 변경하지 않으므로 실제 서버 적용 여부는 서버에서 확인해야 합니다.
+
+```ini
+# /etc/systemd/journald.conf.d/retention.conf
+[Journal]
+Storage=persistent
+SystemMaxUse=1G
+MaxRetentionSec=90day
+```
+
+```bash
+sudo systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf
+journalctl --disk-usage
+```
+
 ## 수동 복구
 
 현재 symlink를 확인하고, releases에서 검증된 이전 JAR를 선택하여 같은 배포 스크립트로 배포할 수 있습니다. 기존 releases의 커밋 SHA 또는 커밋SHA-runID-attempt를 release ID로 사용합니다. 자동 복구 실패, unit 변경, .env 변경은 관리자 확인이 필요하며, JAR 복구가 설정이나 DB를 되돌리지는 않습니다.

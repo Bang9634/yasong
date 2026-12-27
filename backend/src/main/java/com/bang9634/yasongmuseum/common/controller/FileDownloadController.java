@@ -137,7 +137,7 @@ public class FileDownloadController {
             String contentDisposition = String.format("attachment; filename=\"%s\"; filename*=UTF-8''%s",
                     encodedFilename, encodedFilename);
 
-            log.info("File downloaded successfully: {} (original: {})", fileUrl, fileName);
+            log.debug("File downloaded: {}", fileUrl);
 
             return ResponseEntity.ok()
                     .contentType(MediaTypeFactory.getMediaType(filePath.getFileName().toString())

@@ -26,8 +26,7 @@ export function LoginPage() {
     }
 
     try {
-      const response = await login(username, password);
-      console.log('로그인 성공:', response);
+      await login(username, password);
       alert('로그인 성공!');
       navigate('/');
     } catch (err) {

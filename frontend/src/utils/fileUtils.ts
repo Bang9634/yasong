@@ -1,3 +1,5 @@
+import { authorizedFetch } from '@/utils/api/client';
+
 /**
  * 파일 크기 포맷팅
  */
@@ -39,8 +41,14 @@ export const getFileTypeIcon = (contentType: string, fileName: string): 'pdf' | 
 
 /**
  * 파일 다운로드 처리
+ * withAuth가 true이면 로그인 토큰을 Authorization 헤더로 보낸다
+ * (비공개 게시글의 첨부파일은 관리 권한으로만 내려받을 수 있음).
  */
-export const downloadFile = async (downloadUrl: string, fileName: string) => {
+export const downloadFile = async (
+  downloadUrl: string,
+  fileName: string,
+  options: { withAuth?: boolean } = {},
+) => {
   try {
     if (import.meta.env.DEV) {
       console.group('🔽 [파일 다운로드]');
@@ -48,7 +56,10 @@ export const downloadFile = async (downloadUrl: string, fileName: string) => {
       console.log('다운로드 URL:', downloadUrl);
     }
 
-    const response = await fetch(downloadUrl);
+    // 인증 다운로드는 다른 API 호출과 같이 401이면 로그아웃 처리한다.
+    const response = options.withAuth
+      ? await authorizedFetch(downloadUrl)
+      : await fetch(downloadUrl);
 
     if (import.meta.env.DEV) {
       console.log('응답 상태:', response.status, response.statusText);

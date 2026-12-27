@@ -279,7 +279,7 @@ export function NoticeDetailPage() {
           </div>
 
           {/* 첨부파일 섹션 */}
-          <AttachmentList attachments={notice.attachments || []} />
+          <AttachmentList attachments={notice.attachments || []} authenticated={!!canManage} />
 
           {/* 이전글/다음글 */}
           {(prevNotice || nextNotice) && (

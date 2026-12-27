@@ -1,0 +1,5 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+com.bang9634.yasongmuseum.common.config.ProductionConfigurationValidator
+
+org.springframework.boot.diagnostics.FailureAnalyzer=\
+com.bang9634.yasongmuseum.common.config.InvalidStartupConfigurationFailureAnalyzer

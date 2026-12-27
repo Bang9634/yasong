@@ -65,18 +65,20 @@ export function escapeHtmlAttribute(value: string): string {
 }
 
 /**
- * Decodes HTML character references once (e.g. `&amp;` -> `&`), matching how
- * the browser read these values when they were inserted into attributes as-is.
- * `<` is escaped first so only character references are interpreted, and the
- * DOMParser document is inert (no scripts, no resource loading).
+ * Decodes HTML character references once (e.g. `&amp;` -> `&`) the way a browser
+ * reads a double-quoted attribute value, matching how these values were read when
+ * they were inserted into attributes as-is. Attribute rules matter for URLs: a
+ * legacy reference without `;` followed by `=` or an alphanumeric (as in
+ * `?a=1&copy=2`) stays literal. The DOMParser document is inert (no scripts,
+ * no resource loading); `"` is escaped so the value cannot leave the attribute.
  */
 export function decodeCharacterReferences(value: string): string {
   if (!value.includes('&')) return value;
   const doc = new window.DOMParser().parseFromString(
-    `<!doctype html><body>${value.replace(/</g, '&lt;')}`,
+    `<!doctype html><body><span title="${value.replace(/"/g, '&quot;')}"></span>`,
     'text/html'
   );
-  return doc.body.textContent ?? '';
+  return doc.querySelector('span')?.getAttribute('title') ?? '';
 }
 
 /** Converts the stored Markdown subset to (unsanitized) HTML. */

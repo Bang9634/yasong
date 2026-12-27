@@ -1,0 +1,23 @@
+# Example only; not installed by deploy.sh. Review paths, then install as described in
+# deployment/guides/production.md ("DB·업로드 백업과 복구").
+[Unit]
+Description=Yasong Museum database and upload backup
+After=mysql.service
+OnFailure=yasong-art-gallery-backup-failure@%n.service
+
+[Service]
+Type=oneshot
+User=root
+# Non-secret settings only (BACKUP_DB_NAME, BACKUP_KEEP, ...). Never put DB passwords here;
+# they belong in the root-only MySQL option file named by BACKUP_MYSQL_DEFAULTS_FILE.
+EnvironmentFile=/etc/yasong-art-gallery/backup.env
+ExecStart=/usr/local/lib/yasong-art-gallery/backup.sh
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/backups/yasong-art-gallery
+UMask=0077
+TimeoutStartSec=2h

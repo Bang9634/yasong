@@ -104,7 +104,7 @@ Actions에서 `deploy`가 Skipped이면 서버에는 배포되지 않았습니�
 
 정상 여부는 단순 프로세스 실행 상태가 아니라 새 JAR와 동일한 index.html 응답과 DB를 조회하는 공개 공지 API로 확인합니다. 120초 안에 정상화되지 않으면 이전 JAR로 복구하고 재시작합니다. 기존 상태가 중지였다면 실패 시 다시 중지합니다. 서버의 flock과 GitHub concurrency로 배포가 겹치지 않게 합니다.
 
-단일 인스턴스 재시작 배포이므로 짧은 중단이 있습니다. Flyway로 적용된 DB 변경은 JAR 롤백으로 되돌리지 않습니다. 이전 코드와 호환되는 마이그레이션, 배포 전 DB 백업이 필요합니다. 배포 중 서버 종료/SSH 연결 단절 등의 경우까지 복구가 보장되는 것은 아니므로 서버 상태도 확인하세요.
+단일 인스턴스 재시작 배포이므로 짧은 중단이 있습니다. Flyway로 적용된 DB 변경은 JAR 롤백으로 되돌리지 않습니다. 이전 코드와 호환되는 마이그레이션, 배포 전 DB 백업이 필요합니다([DB·업로드 백업과 복구](#db업로드-백업과-복구)). 배포 중 서버 종료/SSH 연결 단절 등의 경우까지 복구가 보장되는 것은 아니므로 서버 상태도 확인하세요.
 
 ```bash
 sudo systemctl status yasong-art-gallery.service
@@ -175,6 +175,167 @@ curl -I https://your-domain.example
 
 Certbot 설치 방식에 따라 갱신 작업 이름과 실행 방식이 다르므로 기존 timer 또는 스케줄을 확인합니다. 인증서 만료·DNS·HTTP 검증 실패 시 Nginx 로그와 Certbot 로그를 확인합니다. [갱신 공식 문서](https://eff-certbot.readthedocs.io/en/stable/using.html#renewing-certificates)
 
+## DB·업로드 백업과 복구
+
+JAR 릴리스 보관(`releases/`)은 DB와 업로드 파일을 복구하지 못합니다. 저장소에는 아래 백업·복구 도구와 예시 unit이 있지만 **자동 설치·활성화되지 않습니다.** 실제 서버에 이미 있는 백업(호스팅 스냅샷, 별도 스크립트 등)의 존재와 보존 상태는 서버에서 운영자가 확인해야 하며, 이 문서는 그 결과를 대신하지 않습니다.
+
+| 파일 | 역할 |
+| --- | --- |
+| [backup.sh](../backup.sh) | DB 덤프와 업로드 루트 전체 보관, 체크섬·manifest 작성, 보존 개수 정리, 선택적 암호화·외부 복사 hook |
+| [restore.sh](../restore.sh) | 체크섬 검증 후 별도 DB·디렉토리로 복원하고 테이블 행 수·파일 수 출력 |
+| [backup/](../backup/) | systemd service·timer·실패 알림 예시, 설정·MySQL 옵션 파일 예시 |
+
+### 백업 동작
+
+- **자격증명**: 스크립트는 `.env`를 읽거나 실행하지 않습니다. DB 접속 정보는 관리자가 만든 MySQL 옵션 파일(root 소유, 600)을 `--defaults-extra-file`로만 전달하므로 명령행·프로세스 목록·환경변수에 비밀번호가 나타나지 않습니다. 옵션 파일 권한이 600보다 넓거나 소유자가 root/실행 계정이 아니면 접속 전에 중단합니다. 앱 계정 대신 읽기 전용 백업 계정을 쓰면 앱 비밀번호 교체와 무관하고, 백업 경로가 유출돼도 DB 변경 권한이 없습니다. `bootstrap-admin.sh`처럼 `systemd-run`으로 unit의 `EnvironmentFile`을 읽는 방식은 JDBC URL 해석과 비밀번호 전달(`MYSQL_PWD`)이 추가로 필요해 택하지 않았습니다.
+- **순서와 일관성**: `mysqldump --single-transaction`으로 InnoDB 스냅샷 하나를 먼저 덤프하고, 이어서 `FILE_UPLOAD_DIR` 루트 전체(공개 이미지뿐 아니라 하위의 비공개 첨부 디렉토리 포함)를 tar로 묶습니다. 앱은 새 파일을 먼저 저장한 뒤 DB에 참조를 기록하므로, 스냅샷이 참조하는 파일은 스냅샷 시점에 이미 존재합니다. 더 이상 참조하지 않는 파일은 커밋 뒤 `file.cleanup.delete-delay`(기본 10분)가 지나야 지워지므로, 덤프 시작부터 보관 완료까지가 이 지연보다 짧으면 스냅샷이 참조하는 파일은 보관본에 포함됩니다. 앱의 정리 작업은 시간과 관계없이 실행되므로, 탐색 목록에 있던 파일이 보관 직전에 지워지면 그 파일만 건너뛰고 경고와 manifest의 `upload_files_vanished`로 남깁니다(어차피 삭제 대상인 파일 하나 때문에 그날 백업 전체를 잃지 않기 위함). 권한 부족 등 그 밖의 읽기 오류는 백업을 실패시킵니다. `upload_files`는 tar가 실제로 보관한 일반 파일 수이므로 보관본과 항상 일치합니다. 소요 시간은 manifest의 `consistency_window_seconds`에 기록하고 `BACKUP_MAX_WINDOW_SECONDS`(기본 540초)를 넘으면 경고합니다. 이 판단은 삭제가 지연 삭제 큐를 거친다는 현재 코드 기준이며, 덤프 뒤 생성된 파일은 DB 참조 없이 보관본에 들어갈 수 있습니다(복원 후 고아 파일 보고서로 확인 가능). 서비스를 멈추지 않으므로 완전한 동시점은 아닙니다. 완전한 동시점이 필요하면 짧은 중단을 감수하고 서비스를 멈춘 상태에서 백업합니다.
+- **출력**: `BACKUP_ROOT/<UTC 시각>/`에 `database.sql.gz`, `uploads.tar.gz`, `manifest.txt`(DB 이름·문자셋·Flyway 버전, 업로드 경로·파일 수, 실행 중인 release ID와 JAR SHA-256, 암호화 여부), `SHA256SUMS`를 만듭니다. 디렉토리는 700, 파일은 600입니다. 작업은 `.incomplete-*`에서 진행하고 검증이 끝난 뒤 이름을 바꾸므로, 실패한 실행은 완료 백업으로 남지 않습니다. `BACKUP_ROOT`가 업로드 디렉토리 안에 있거나 group/other 권한이 있으면 거부합니다.
+- **보존**: 성공한 경우에만 최신 `BACKUP_KEEP`개(기본 14)를 남기고 오래된 완료 백업을 지웁니다. 하루 한 번 실행하면 14일치입니다. 이름 형식이 다른 디렉토리는 건드리지 않습니다.
+- **암호화(선택, 기본 비활성)**: `BACKUP_AGE_RECIPIENTS_FILE`에 [age](https://age-encryption.org/) 공개키 파일을 지정하면 덤프와 보관본을 평문 파일 없이 바로 암호화(`.age`)합니다. 개인키는 서버에 두지 않고 오프라인으로 보관합니다.
+- **외부 복사(선택, 기본 비활성)**: `BACKUP_OFFSITE_HOOK`에 실행 파일을 지정하면 로컬 백업 완료 후 `<hook> <백업 디렉토리>`로 호출합니다. 업로드 대상·자격증명은 hook과 그 설정 파일이 담당하고 저장소에는 넣지 않습니다.
+- **종료 코드**: 0 성공, 1 실패(새 백업을 남기지 않고 정리도 하지 않음), 2 사용법 오류, 3 로컬 백업은 성공했지만 외부 복사 hook 실패. 0이 아니면 systemd의 `OnFailure=`가 실행됩니다.
+- `flock`으로 백업끼리, 그리고 복원 중인 백업이 정리되지 않도록 복원과도 겹치지 않게 합니다.
+
+### 설치 (관리자, 최초 1회)
+
+1. 배포한 버전과 같은 스크립트를 root만 수정할 수 있는 위치에 설치합니다.
+
+   ```bash
+   sudo install -d -m 755 /usr/local/lib/yasong-art-gallery /etc/yasong-art-gallery
+   sudo install -m 755 deployment/backup.sh deployment/restore.sh /usr/local/lib/yasong-art-gallery/
+   ```
+
+2. MySQL에 백업 전용 계정을 만듭니다. 비밀번호는 서버에서 생성해 옵션 파일에만 저장하고, 계정 host는 실제 접속 방식(socket/TCP)에 맞춥니다. 현재 스키마에는 저장 프로시저·트리거가 없어 아래 권한으로 충분합니다(디스포저블 MySQL 8.4에서 확인). 이후 저장 프로시저를 추가하면 `SHOW_ROUTINE` 권한도 필요합니다.
+
+   ```sql
+   CREATE USER 'yasong_backup'@'localhost' IDENTIFIED BY '<서버에서 생성한 값>';
+   GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON `<운영 DB 이름>`.* TO 'yasong_backup'@'localhost';
+   ```
+
+3. 옵션 파일과 설정 파일을 root 전용으로 만들고 [예시](../backup/mysql-option-file.example)·[설정 예시](../backup/backup.env.example)를 참고해 서버에서 값을 입력합니다. `BACKUP_DB_NAME`과 `BACKUP_UPLOAD_DIR`은 `.env`의 `DB_URL`·`FILE_UPLOAD_DIR`과 일치해야 합니다(스크립트는 `.env`를 읽지 않습니다).
+
+   ```bash
+   sudo install -m 600 -o root -g root /dev/null /etc/yasong-art-gallery/backup-mysql.cnf
+   sudo install -m 600 -o root -g root /dev/null /etc/yasong-art-gallery/backup.env
+   sudoedit /etc/yasong-art-gallery/backup-mysql.cnf
+   sudoedit /etc/yasong-art-gallery/backup.env
+   sudo install -d -m 700 /var/backups/yasong-art-gallery
+   ```
+
+4. 예시 unit을 검토한 뒤 설치하고, 먼저 한 번 수동으로 실행해 결과를 확인합니다. 그 다음에 timer를 켭니다.
+
+   ```bash
+   sudo cp deployment/backup/yasong-art-gallery-backup.service deployment/backup/yasong-art-gallery-backup.timer \
+       'deployment/backup/yasong-art-gallery-backup-failure@.service' /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl start yasong-art-gallery-backup.service
+   sudo journalctl -u yasong-art-gallery-backup.service -n 50 --no-pager
+   sudo systemctl enable --now yasong-art-gallery-backup.timer
+   systemctl list-timers 'yasong-art-gallery-backup*'
+   ```
+
+   마이그레이션이 포함된 배포 전에는 `sudo systemctl start yasong-art-gallery-backup.service`로 별도 백업을 만듭니다. 백업 디렉토리가 같은 디스크에 있으면 디스크·서버 손실에는 대비할 수 없으므로 외부 보관을 함께 구성해야 합니다.
+
+### 실패 알림
+
+service의 `OnFailure=`가 [실패 hook 예시](../backup/yasong-art-gallery-backup-failure@.service)를 실행합니다. 기본값은 journal에 오류 등급 기록만 남기므로, 운영자가 실제로 확인하는 채널(로컬 MTA 메일, 비밀 URL을 root 전용 파일에서 읽는 웹훅 스크립트 등)로 바꿔야 알림이 됩니다. 알림에 백업 내용이나 자격증명을 넣지 않습니다. timer가 아예 실행되지 않는 경우는 `OnFailure=`로 잡히지 않으므로, 가장 최근 완료 백업이 26시간보다 오래됐는지 확인하는 별도 점검(모니터링 또는 주간 수동 점검)을 권장합니다.
+
+```bash
+sudo find /var/backups/yasong-art-gallery -mindepth 1 -maxdepth 1 -type d -name '2*Z' -mmin -1560 | sort | tail -1
+```
+
+출력이 없으면 최근 26시간 안에 완료된 백업이 없는 것입니다.
+
+### 복구 리허설
+
+복원 시험은 운영 DB가 아닌 별도 DB(가능하면 별도 MySQL 인스턴스)와 별도 디렉토리에서 진행합니다. `restore.sh`는 먼저 `SHA256SUMS`를 검증하고, 기본값으로 `<원본 DB>_restore` DB와 `/var/tmp/yasong-restore/<백업 이름>/uploads`에 복원합니다. manifest의 운영 DB 이름·업로드 경로, `LIVE_DB_NAME`, `LIVE_UPLOAD_DIR`(기본 `/home/yasong-art-gallery/uploads`)과 같거나 겹치는 대상은 `--i-understand-live-target` 없이 거부합니다. 어떤 경우에도 테이블이 있는 DB나 비어 있지 않은 디렉토리에는 복원하지 않습니다. 복원 계정은 백업 계정과 분리하고 리허설 DB에만 권한을 줍니다.
+
+```sql
+CREATE USER 'yasong_restore'@'localhost' IDENTIFIED BY '<서버에서 생성한 값>';
+GRANT ALL PRIVILEGES ON `<운영 DB 이름>_restore`.* TO 'yasong_restore'@'localhost';
+```
+
+```bash
+sudo install -m 600 -o root -g root /dev/null /etc/yasong-art-gallery/restore-mysql.cnf
+sudoedit /etc/yasong-art-gallery/restore-mysql.cnf
+sudo ls /var/backups/yasong-art-gallery
+sudo /usr/local/lib/yasong-art-gallery/restore.sh /var/backups/yasong-art-gallery/<백업 이름>
+# 암호화한 백업: 오프라인 개인키를 임시로 가져와 지정하고 끝나면 지웁니다.
+sudo RESTORE_AGE_IDENTITY_FILE=/root/<개인키 파일> /usr/local/lib/yasong-art-gallery/restore.sh /var/backups/yasong-art-gallery/<백업 이름>
+```
+
+출력의 원본 DB 이름, 테이블별 행 수, Flyway 버전, 업로드 파일 수(manifest와 불일치하면 실패)를 기록하고 운영 DB의 같은 테이블 행 수와 비교합니다(운영 DB는 백업 이후 바뀌었을 수 있습니다). 가능하면 manifest의 release ID와 같은 JAR를 다른 포트로 띄워 복원 DB(`DB_URL`)와 복원 디렉토리(`FILE_UPLOAD_DIR`)로 화면·첨부를 확인합니다. 리허설 DB와 디렉토리에도 개인정보가 있으므로 확인 후 `DROP DATABASE`와 디렉토리 삭제로 정리합니다. 실행 날짜·백업 이름·소요 시간·결과만 비공개 운영 기록에 남깁니다.
+
+### 실제 장애 복구 절차
+
+1. 원인을 확인하고 서비스를 멈춥니다: `sudo systemctl stop yasong-art-gallery.service`.
+2. 손상됐더라도 현재 상태를 먼저 백업합니다(`sudo systemctl start yasong-art-gallery-backup.service`). 되돌릴 근거와 조사 자료가 됩니다.
+3. 복구 시점의 백업을 고르고 새 이름으로 복원합니다. 업로드는 같은 파일시스템의 형제 디렉토리로 복원하면 이후 교체가 이름 변경만으로 끝납니다. 복원 계정(`restore-mysql.cnf`)은 리허설 DB에만 권한이 있으므로, 복원 전에 새 대상 DB 권한을 줍니다. 복원 옵션 파일이 운영 MySQL 서버를 가리켜야 합니다(리허설용으로 별도 인스턴스를 가리키고 있다면 운영 서버용 복구 옵션 파일을 따로 만들어 `RESTORE_MYSQL_DEFAULTS_FILE`로 지정합니다).
+
+   ```sql
+   GRANT ALL PRIVILEGES ON `<운영 DB 이름>_restored_<날짜>`.* TO 'yasong_restore'@'localhost';
+   ```
+
+   ```bash
+   sudo /usr/local/lib/yasong-art-gallery/restore.sh \
+       --target-db <운영 DB 이름>_restored_<날짜> \
+       --target-upload-dir /home/yasong-art-gallery/uploads.restored-<날짜> \
+       /var/backups/yasong-art-gallery/<백업 이름>
+   # 운영 서버용 복구 옵션 파일을 따로 쓰는 경우
+   sudo RESTORE_MYSQL_DEFAULTS_FILE=/etc/yasong-art-gallery/recovery-mysql.cnf /usr/local/lib/yasong-art-gallery/restore.sh ...
+   ```
+
+   복원과 검증이 끝나면 복원 계정의 권한을 회수합니다. 새 DB가 운영 DB가 되므로 복원 계정이 계속 쓰기 권한을 갖지 않게 합니다.
+
+   ```sql
+   REVOKE ALL PRIVILEGES ON `<운영 DB 이름>_restored_<날짜>`.* FROM 'yasong_restore'@'localhost';
+   ```
+
+4. 검증 출력을 확인한 뒤 전환합니다. 앱 DB 계정에 새 DB 권한을 주고 `.env`의 `DB_URL` DB 이름을 새 DB로 바꿉니다(MySQL은 DB 이름 변경을 지원하지 않으므로 기존 DB를 덮지 않고 전환하는 방식을 기본으로 합니다). 업로드는 기존 디렉토리를 옆으로 옮기고 복원본을 제자리로 옮깁니다.
+
+   ```bash
+   sudo mv /home/yasong-art-gallery/uploads /home/yasong-art-gallery/uploads.before-restore-<날짜>
+   sudo mv /home/yasong-art-gallery/uploads.restored-<날짜> /home/yasong-art-gallery/uploads
+   sudo chown -R yasong-art-gallery:yasong-art-gallery /home/yasong-art-gallery/uploads
+   ```
+
+   기존 DB 이름을 그대로 써야 한다면 기존 DB를 비운 뒤 `--i-understand-live-target`으로 복원합니다. 이 경우에도 대상은 비어 있어야 합니다.
+5. 백업의 Flyway 버전이 현재 JAR보다 낮으면 시작 시 이후 마이그레이션이 적용됩니다. 백업이 현재 JAR보다 새 스키마라면 manifest의 release ID에 해당하는 JAR로 [수동 복구](#수동-복구)합니다.
+6. 서비스를 시작하고 화면·로그인·첨부를 확인합니다. 이전 DB와 `uploads.before-restore-*`는 정상 운영을 확인할 때까지 보존하고, 이후 보존 정책에 따라 정리합니다.
+7. **DB 이름을 바꿔 전환했다면 백업 대상도 함께 바꿉니다.** 바꾸지 않으면 이후 정기 백업이 성공으로 끝나도 복구 이후의 데이터가 아니라 이전 DB를 계속 담습니다.
+   - 백업 계정에 새 DB 권한을 주고, 이전 DB를 정리할 때 이전 권한을 회수합니다.
+
+     ```sql
+     GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON `<새 DB 이름>`.* TO 'yasong_backup'@'localhost';
+     REVOKE SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON `<이전 DB 이름>`.* FROM 'yasong_backup'@'localhost';
+     ```
+
+   - `sudoedit /etc/yasong-art-gallery/backup.env`로 `BACKUP_DB_NAME`을 `.env`의 `DB_URL`과 같은 새 DB 이름으로 바꿉니다. 업로드 경로를 바꿨다면 `BACKUP_UPLOAD_DIR`도 맞춥니다. 리허설용 `restore-mysql.cnf` 계정 권한과 `LIVE_DB_NAME` 사용 여부도 새 이름 기준으로 점검합니다.
+   - 수동 백업을 한 번 실행하고 새 백업의 `manifest.txt`에서 `db_name`이 새 DB 이름인지, `flyway_version`이 새 DB의 버전과 같은지 확인합니다. 가능하면 그 백업을 리허설 대상으로 복원해 행 수가 새 DB와 맞는지 봅니다.
+
+     ```bash
+     sudo systemctl start yasong-art-gallery-backup.service
+     sudo journalctl -u yasong-art-gallery-backup.service -n 20 --no-pager
+     sudo sh -c 'grep -E "^(db_name|flyway_version|upload_dir|upload_files)=" "$(ls -d /var/backups/yasong-art-gallery/2*Z | tail -1)/manifest.txt"'
+     ```
+
+### 백업 정책 제안 (운영자 결정 필요)
+
+아래는 현재 규모(단일 서버·단일 MySQL)를 가정한 **제안**이며 확정된 운영 정책이 아닙니다. 목표치·보관 위치·키 관리 책임자는 운영자가 결정하고, 결정 내용은 비공개 운영 기록에 남깁니다.
+
+| 항목 | 제안 | 결정 필요 사항 |
+| --- | --- | --- |
+| RPO(허용 데이터 손실) | 24시간: 매일 1회 timer + 마이그레이션 배포 전 수동 백업 | 더 짧아야 하면 실행 빈도 증가 또는 binlog 기반 시점 복구(이 도구 범위 밖) |
+| RTO(복구 목표 시간) | 4시간 이내: 리허설에서 측정한 복원 시간 + 전환·확인 시간 | 리허설 결과로 확정 |
+| 로컬 보존 | 최근 14개(`BACKUP_KEEP=14`) | 디스크 용량과 개인정보 보유 기간 |
+| 외부 보관 | 서버와 다른 계정·위치(다른 클라우드 계정의 객체 저장소, 버전 관리/삭제 보호 설정)에 일 단위 복사, 주간 4개·월간 6개 보존 | 보관 서비스, 접근 계정, 비용 |
+| 암호화 | 외부로 나가는 백업은 반드시 age 공개키로 암호화. 개인키는 서버 밖 2곳 이상에 오프라인 보관 | 키 보관자, 분실·교체 절차 |
+| 알림 | `OnFailure=`를 실제 채널에 연결 + 최근 백업 26시간 경과 점검 | 알림 수신자 |
+| 복구 리허설 | 분기 1회 이상, 스키마 변경이 큰 배포 후 1회 | 담당자, 기록 위치 |
+| 접근 통제 | 백업 디렉토리·옵션 파일·외부 저장소는 관리자만 접근 | 접근 가능 인원 |
+
+백업에는 사용자 계정(이메일·비밀번호 해시), 로그인 기록(IP), 비공개 첨부 등 개인정보가 포함됩니다. 공개 Issue·PR·채팅에 백업 파일, 경로별 실제 값, 자격증명을 첨부하지 않습니다. 체크섬은 손상 확인용이며 같은 위치에 있으므로 의도적 변조를 막지 못합니다. 외부 보관본의 변조·삭제 방지는 저장소의 삭제 보호·버전 관리 기능으로 보완합니다.
+
 ## 애플리케이션 로그와 보존
 
 앱은 Spring Boot 기본 Logback 하나만 사용하며 콘솔(표준 출력)에만 기록합니다. `logging.file.*`를 설정하지 않으므로 로그 파일을 직접 만들거나 회전하지 않고, systemd unit의 `StandardOutput=journal`/`StandardError=journal`에 따라 journald에 저장됩니다. `/home/yasong-art-gallery/logs`는 JVM heap dump 경로로만 쓰입니다. `prod` 프로필의 기본 수준은 root `WARN`, 애플리케이션 패키지 `INFO`입니다.
@@ -212,7 +373,6 @@ sudo systemctl restart systemd-journald
 systemd-analyze cat-config systemd/journald.conf
 journalctl --disk-usage
 ```
-
 ## 수동 복구
 
 현재 symlink를 확인하고, releases에서 검증된 이전 JAR를 선택하여 같은 배포 스크립트로 배포할 수 있습니다. 기존 releases의 커밋 SHA 또는 커밋SHA-runID-attempt를 release ID로 사용합니다. 자동 복구 실패, unit 변경, .env 변경은 관리자 확인이 필요하며, JAR 복구가 설정이나 DB를 되돌리지는 않습니다.

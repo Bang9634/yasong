@@ -1,0 +1,10 @@
+# Example MySQL option file read with --defaults-extra-file (root:root, mode 600), e.g.
+#   /etc/yasong-art-gallery/backup-mysql.cnf   (backup: read-only account)
+#   /etc/yasong-art-gallery/restore-mysql.cnf  (restore rehearsal: separate account)
+# Point host/port at the same MySQL server as DB_URL (or, for restore, the rehearsal server).
+# Replace the placeholders on the server only; never commit or paste real values.
+[client]
+user=CHANGE_ME_ACCOUNT
+password=CHANGE_ME_PASSWORD
+host=localhost
+port=3306

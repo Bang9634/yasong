@@ -1,0 +1,12 @@
+# Example only; not enabled automatically. Daily backup at a low-traffic time.
+[Unit]
+Description=Daily Yasong Museum backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Asia/Seoul
+RandomizedDelaySec=15m
+Persistent=true
+Unit=yasong-art-gallery-backup.service
+
+[Install]
+WantedBy=timers.target

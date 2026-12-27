@@ -285,7 +285,9 @@ class AttachmentDownloadIntegrationTest {
     void contentAndContestImagesAreStillServedFromThePublicUploadPath() throws Exception {
         for (String url : new String[] {
                 seed("notice_content", "notice-content-" + UUID.randomUUID() + ".png"),
-                seed("contests", "contest-" + UUID.randomUUID() + ".png")}) {
+                seed("contests", "contest-" + UUID.randomUUID() + ".png"),
+                seed("exhibitions", "exhibition-" + UUID.randomUUID() + ".png"),
+                seed("collections", "collection-" + UUID.randomUUID() + ".png")}) {
             var response = get(url, null);
             assertEquals(200, response.statusCode(), url);
             assertArrayEquals(CONTENT, response.body());

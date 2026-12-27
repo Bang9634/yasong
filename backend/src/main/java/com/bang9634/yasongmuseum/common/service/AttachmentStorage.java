@@ -21,7 +21,7 @@ import lombok.extern.slf4j.Slf4j;
  * read rule. New attachments are stored under {@link #PRIVATE_DIRECTORY}, which the public handler
  * never serves. Attachments stored before that directory existed stay where they are (for example
  * {@code notices/notice-attachment-<uuid>.pdf}); they are recognised by their file name prefix and,
- * independently of any naming scheme, by the file name recorded in the attachment tables.
+ * for files under those former attachment directories, by the file name recorded in the attachment tables.
  *
  * <p>Storage references keep the {@code /uploads/} form so that deletion, reference checks and the
  * orphan report treat both locations the same way.
@@ -39,6 +39,12 @@ public class AttachmentStorage {
     public static final String CONTEST_PREFIX = "contest-attachment-";
 
     /**
+     * Top-level directories that held attachments before {@link #PRIVATE_DIRECTORY} existed. They also
+     * hold contest images, so their files are additionally checked against the attachment records.
+     */
+    private static final Set<String> LEGACY_ATTACHMENT_DIRECTORIES = Set.of("notices", "contests");
+
+    /**
      * Matches stored attachment references by their last path segment. Stored names are unique, so
      * this also covers references recorded with a different directory or URL prefix.
      */
@@ -51,7 +57,8 @@ public class AttachmentStorage {
 
     /**
      * Returns true when the public {@code /uploads/} handler may serve the file. Attachment files,
-     * anything under {@link #PRIVATE_DIRECTORY}, and files that cannot be checked are not servable.
+     * anything under {@link #PRIVATE_DIRECTORY}, and files under {@code notices/} or {@code contests/}
+     * whose record lookup fails are not servable.
      */
     public boolean isPubliclyServable(Path file) {
         Path root = storagePaths.getRoot();
@@ -62,17 +69,22 @@ public class AttachmentStorage {
 
         Set<String> names = new LinkedHashSet<>();
         names.add(logical.getFileName().toString());
-        if (isUnderPrivateDirectory(root.relativize(logical))) {
+        Path logicalRelative = root.relativize(logical);
+        if (isUnderPrivateDirectory(logicalRelative)) {
             return false;
         }
+        boolean legacyLocation = isUnderLegacyAttachmentDirectory(logicalRelative);
 
         // Also judge the target of any symbolic link, so a link cannot expose a private file.
         try {
             Path realRoot = root.toRealPath();
             Path real = logical.toRealPath();
-            if (real.startsWith(realRoot) && !real.equals(realRoot)
-                    && isUnderPrivateDirectory(realRoot.relativize(real))) {
-                return false;
+            if (real.startsWith(realRoot) && !real.equals(realRoot)) {
+                Path realRelative = realRoot.relativize(real);
+                if (isUnderPrivateDirectory(realRelative)) {
+                    return false;
+                }
+                legacyLocation |= isUnderLegacyAttachmentDirectory(realRelative);
             }
             names.add(real.getFileName().toString());
         } catch (IOException e) {
@@ -81,16 +93,34 @@ public class AttachmentStorage {
         }
 
         for (String name : names) {
-            if (hasAttachmentPrefix(name) || isRecordedAttachment(name)) {
+            if (hasAttachmentPrefix(name)) {
                 return false;
+            }
+        }
+        // Attachments were only ever stored directly under notices/ and contests/ (now private/), so
+        // the record lookup is limited to those directories: other images need no query per request
+        // and stay available while the database is unreachable.
+        if (legacyLocation) {
+            for (String name : names) {
+                if (isRecordedAttachment(name)) {
+                    return false;
+                }
             }
         }
         return true;
     }
 
     private static boolean isUnderPrivateDirectory(Path relative) {
+        return isUnderTopLevelDirectory(relative, Set.of(PRIVATE_DIRECTORY));
+    }
+
+    private static boolean isUnderLegacyAttachmentDirectory(Path relative) {
+        return isUnderTopLevelDirectory(relative, LEGACY_ATTACHMENT_DIRECTORIES);
+    }
+
+    private static boolean isUnderTopLevelDirectory(Path relative, Set<String> directories) {
         return relative.getNameCount() > 1
-            && relative.getName(0).toString().equalsIgnoreCase(PRIVATE_DIRECTORY);
+            && directories.contains(relative.getName(0).toString().toLowerCase(Locale.ROOT));
     }
 
     private static boolean hasAttachmentPrefix(String name) {

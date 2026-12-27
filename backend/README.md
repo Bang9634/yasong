@@ -65,8 +65,8 @@ GRANT ALL PRIVILEGES ON yasongmuseum.* TO 'yasongmuseum'@'localhost';
 
 - 새 첨부파일은 업로드 루트의 `private/notices/`, `private/contests/`에 저장합니다. DB에는 다른 업로드와 같은 `/uploads/private/...` 형식의 저장 참조가 남으므로 삭제, 참조 확인, 고아 파일 보고서가 같은 방식으로 동작합니다.
 - 이전에 저장된 첨부파일(`notices/notice-attachment-*`, `contests/contest-attachment-*` 등)은 옮기지 않습니다.
-- 공개 `/uploads/**` 핸들러는 `private/` 아래 파일, 첨부 접두사(`notice-attachment-`, `contest-attachment-`)로 시작하는 파일, `notice_attachments`·`contest_attachments`에 기록된 파일 이름과 같은 파일, 이 확인을 할 수 없는 파일에 404를 응답합니다. 본문·대표 이미지는 계속 `/uploads/...`로 제공됩니다.
-- 판정은 요청마다 DB를 조회하며 결과를 캐시하지 않습니다. 없는 업로드 경로도 404로 응답합니다.
+- 공개 `/uploads/**` 핸들러는 `private/` 아래 파일과 첨부 접두사(`notice-attachment-`, `contest-attachment-`)로 시작하는 파일에 404를 응답합니다. 이전 첨부 저장 위치인 `notices/`, `contests/` 아래 파일은 추가로 `notice_attachments`·`contest_attachments`에 기록된 파일 이름과 대조하며, 이 조회에 실패하면 404를 응답합니다. 본문·대표 이미지는 계속 `/uploads/...`로 제공됩니다.
+- DB 조회는 `notices/`, `contests/` 아래 파일 요청에만 하며 결과를 캐시하지 않습니다. 그 밖의 이미지는 DB 없이 판정합니다. 없는 업로드 경로도 404로 응답합니다.
 
 ## 업로드 파일 정리
 

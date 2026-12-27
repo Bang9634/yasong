@@ -56,12 +56,40 @@ class AttachmentStorageTest {
     }
 
     @Test
-    void aFileThatCannotBeCheckedIsNotServable() throws IOException {
-        Path file = file("notice_content/notice-content-1.png");
+    void aFileInAFormerAttachmentDirectoryThatCannotBeCheckedIsNotServable() throws IOException {
+        failRecordLookup();
+
+        assertFalse(attachments.isPubliclyServable(file("notices/older-name.pdf")));
+        assertFalse(attachments.isPubliclyServable(file("Contests/contest-1.png")));
+    }
+
+    @Test
+    void imagesOutsideTheFormerAttachmentDirectoriesAreServedWithoutARecordLookup() throws IOException {
+        failRecordLookup();
+
+        for (String relative : new String[] {
+                "exhibitions/exhibition-1.webp", "collections/collection-1.png",
+                "photos/photo-1.jpg", "hero/hero-1.png", "notice_content/notice-content-1.png"}) {
+            assertTrue(attachments.isPubliclyServable(file(relative)), relative);
+        }
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
+    void aLinkIntoAFormerAttachmentDirectoryIsCheckedAgainstTheRecords() throws IOException {
+        Path target = file("notices/older-name.pdf");
+        Path link = Files.createDirectories(uploads.resolve("exhibitions")).resolve("poster.pdf");
+        Files.createSymbolicLink(link, target);
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq("/older-name.pdf"), eq("/older-name.pdf"),
+            eq("/older-name.pdf"), eq("/older-name.pdf"))).thenReturn(true);
+
+        assertFalse(attachments.isPubliclyServable(link));
+    }
+
+    private void failRecordLookup() {
+        reset(jdbc);
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class)))
             .thenThrow(new DataAccessResourceFailureException("unavailable"));
-
-        assertFalse(attachments.isPubliclyServable(file));
     }
 
     @Test

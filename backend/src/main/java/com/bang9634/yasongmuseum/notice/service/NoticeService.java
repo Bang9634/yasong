@@ -87,7 +87,7 @@ public class NoticeService {
 
     @Transactional
     public NoticeResponse createNotice(CreateNoticeRequest request, String username) {
-        log.info("Creating notice {} by user: {}", request.getTitle(), username);
+        log.debug("Creating notice");
 
         User author = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
@@ -149,7 +149,7 @@ public class NoticeService {
      */
     @Transactional
     public String uploadContentImage(MultipartFile file) {
-        log.info("Uploading content image: {}", file.getOriginalFilename());
+        log.debug("Uploading notice content image");
         
         // Use saveFile (image validation only)
         String imageUrl = fileStorageService.saveFile(file, "notice_content", "notice-content-");

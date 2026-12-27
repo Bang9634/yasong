@@ -148,7 +148,7 @@ public class ContestService {
      */
     @Transactional
     public ContestAttachmentResponse uploadAttachment(Long contestId, MultipartFile file) {
-        log.info("Uploading attachment to contest ID: {}, filename: {}", contestId, file.getOriginalFilename());
+        log.debug("Uploading attachment to contest ID: {}", contestId);
         
         Contest contest = contestRepository.findById(contestId)
                 .orElseThrow(() -> new ResourceNotFoundException("공모전을 찾을 수 없습니다."));
@@ -166,8 +166,7 @@ public class ContestService {
                 .build();
 
         ContestAttachment savedAttachment = contestAttachmentRepository.save(attachment);
-        log.info("Attachment uploaded successfully: id={}, filename={}", 
-                 savedAttachment.getId(), savedAttachment.getFileName());
+        log.info("Attachment uploaded successfully: id={}", savedAttachment.getId());
 
         return ContestAttachmentResponse.from(savedAttachment);
     }

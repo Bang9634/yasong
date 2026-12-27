@@ -84,8 +84,8 @@ public class LoginAttemptService {
         int ipCount = ipAttempts.recordFailure(ipAddress, now);
         int usernameCount = usernameAttempts.recordFailure(usernameKey(username), now);
 
-        log.warn("Failed login attempt - IP: {}, Username: {}, IP Attempts: {}, Username Attempts: {}",
-            ipAddress, username, ipCount, usernameCount);
+        // Client address and account name are kept in the login log table, not in the application log.
+        log.info("Failed login attempt: addressAttempts={}, accountAttempts={}", ipCount, usernameCount);
     }
 
     /**
@@ -94,7 +94,7 @@ public class LoginAttemptService {
     public void loginSucceeded(String ipAddress, String username) {
         ipAttempts.remove(ipAddress);
         usernameAttempts.remove(usernameKey(username));
-        log.info("Login succeeded - cleared attempts for IP: {}, Username: {}", ipAddress, username);
+        log.debug("Login succeeded; cleared failed attempt counters");
     }
 
     /**

@@ -39,26 +39,19 @@ public class UserService {
     private final PasswordEncoder passwordEncoder;
 
     public UserResponse getUserByUsername(String username) {
-        log.info("Fetching user by username: {}", username);
         User user = userRepository.findByUsername(username)
-            .orElseThrow(() -> {
-                log.error("User not found with username: {}", username);
-                return new UserNotFoundException("사용자를 찾을 수 없습니다.");
-            });
+            .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
-        log.info("User found: {}", user.getUsername());
         return UserResponse.from(user);
     }
 
     @Transactional
     public UserResponse updateUserByUsername(String username, UpdateUserRequest request) {
-        log.info("Updating user by username: {}", username);
         User user = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
         if (!user.getEmail().equals(request.getEmail()) &&
             userRepository.existsByEmail(request.getEmail())) {
-            log.error("Email already in use: {}", request.getEmail());
             throw new DuplicateEmailException("이미 사용 중인 이메일입니다.");
         }
 
@@ -66,22 +59,20 @@ public class UserService {
         user.setEmail(request.getEmail());
 
         User updatedUser = userRepository.save(user);
-        log.info("User updated successfully: {}", updatedUser.getUsername());
+        log.info("User profile updated: id={}", updatedUser.getId());
 
         return UserResponse.from(updatedUser);
     }
 
     @Transactional
     public void deleteUserByUsername(String username, DeleteUserRequest request) {
-        log.info("Deleting user by username: {}", username);
-
         User user = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
         // Verify the password before taking the administrator lock so failed attempts never hold it.
         String verifiedHash = user.getPassword();
         if (!passwordEncoder.matches(request.getPassword(), verifiedHash)) {
-            log.error("Password does not match for user: {}", username);
+            log.info("Account deletion rejected: password mismatch, userId={}", user.getId());
             throw new InvalidPasswordException("비밀번호가 일치하지 않습니다.");
         }
 
@@ -90,7 +81,7 @@ public class UserService {
         String currentHash = userRepository.findPasswordHashByIdForUpdate(user.getId())
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
         if (!currentHash.equals(verifiedHash)) {
-            log.error("Password changed during account deletion for user: {}", username);
+            log.info("Account deletion rejected: password changed concurrently, userId={}", user.getId());
             throw new InvalidPasswordException("비밀번호가 일치하지 않습니다.");
         }
         ensureAnotherAdministratorRemains(administrators, user);
@@ -104,13 +95,11 @@ public class UserService {
 
     @Transactional
     public void changePasswordByUsername(String username, ChangePasswordRequest request) {
-        log.info("Changing password for user: {}", username);
-
         User user = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
 
         if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPassword())) {
-            log.error("Current password does not match for user: {}", username);
+            log.info("Password change rejected: current password mismatch, userId={}", user.getId());
             throw new InvalidPasswordException("현재 비밀번호가 일치하지 않습니다.");
         }
 
@@ -118,13 +107,11 @@ public class UserService {
         userRepository.save(user);
         userRepository.incrementTokenVersion(user.getId());
 
-        log.info("Password changed successfully: {}", username);
+        log.info("Password changed: userId={}", user.getId());
     }
 
     public List<UserResponse> getAllUsers() {
-        log.info("Fetching all users");
         List<User> users = userRepository.findAll();
-        log.info("Total users found: {}", users.size());
         return users.stream()
                 .map(UserResponse::from)
                 .toList();
@@ -132,7 +119,6 @@ public class UserService {
 
     @Transactional
     public UserResponse updateUserRole(Long id, UserRole newRole) {
-        log.info("Updating role for user ID: {}", id);
         List<User> administrators = lockAdministrators();
 
         User user = userRepository.findById(id)
@@ -157,7 +143,6 @@ public class UserService {
 
     @Transactional
     public void deleteUserById(Long id) {
-        log.info("Deleting user by ID: {}", id);
         List<User> administrators = lockAdministrators();
 
         User user = userRepository.findById(id)

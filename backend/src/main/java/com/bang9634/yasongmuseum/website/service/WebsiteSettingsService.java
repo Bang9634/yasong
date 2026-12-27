@@ -125,6 +125,6 @@ public class WebsiteSettingsService {
         setting.updateValue(value);
         websiteSettingsRepository.save(setting);
 
-        log.info("Text setting updated: {} = {}", key, value);
+        log.info("Text setting updated: key={}", key);
     }
 }

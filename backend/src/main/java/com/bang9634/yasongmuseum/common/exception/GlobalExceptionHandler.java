@@ -30,7 +30,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleBusinessException(
         BusinessException ex,
         WebRequest request) {
-        log.warn("Business exception occurred: {}", ex.getStatus(), ex.getMessage());
+        log.warn("Business exception: status={} message={}", ex.getStatus().value(), ex.getMessage());
 
         ErrorResponse errorResponse = ErrorResponse.builder()
             .status(ex.getStatus().value())
@@ -122,7 +122,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleGlobalException(
         Exception ex,
         WebRequest request) {
-        log.error("Unexpected Error: {}", ex.getMessage());
+        log.error("Unexpected error while handling {}", request.getDescription(false), ex);
 
         ErrorResponse errorResponse = ErrorResponse.builder()
             .status(HttpStatus.INTERNAL_SERVER_ERROR.value())

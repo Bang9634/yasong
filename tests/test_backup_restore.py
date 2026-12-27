@@ -46,6 +46,8 @@ elif query.startswith("SELECT (SELECT COUNT(*) FROM information_schema.SCHEMATA"
     print(os.environ.get("FAKE_TARGET_STATE", "0\t0"))
 elif query.startswith("CREATE DATABASE"):
     pass
+elif "flyway_schema_history" in query:
+    print("15")
 elif "SELECT TABLE_NAME" in query:
     print("notices\nusers")
 elif "UNION ALL" in query:
@@ -135,6 +137,7 @@ class BackupRestoreTest(unittest.TestCase):
         self.assertEqual(manifest["upload_files"], "3")
         self.assertEqual(manifest["release_id"], RELEASE)
         self.assertEqual(manifest["encryption"], "none")
+        self.assertEqual(manifest["flyway_version"], "15")
         listing = subprocess.run(["tar", "-tzf", str(backup / "uploads.tar.gz")],
                                  capture_output=True, text=True, check=True).stdout
         self.assertIn("./private/attachments/c.pdf", listing)
@@ -147,6 +150,35 @@ class BackupRestoreTest(unittest.TestCase):
         for call in self.calls():
             self.assertNotIn("disposable-test-only", " ".join(call))
             self.assertFalse(any(arg.startswith(("-p", "--password")) for arg in call), call)
+
+    def test_file_created_during_backup_keeps_manifest_count_equal_to_archive(self):
+        # A find wrapper creates an upload right after the first scan of the upload root, standing
+        # in for a user upload that lands while the backup is running.
+        real_find = subprocess.run(["sh", "-c", "command -v find"], capture_output=True, text=True,
+                                   check=True).stdout.strip()
+        (self.bin / "find").write_text(f"""#!/bin/sh
+"{real_find}" "$@"
+status=$?
+if [ "$(pwd -P)" = "{self.uploads.resolve()}" ] && [ ! -e "$FAKE_BASE/late-added" ]; then
+    : > "$FAKE_BASE/late-added"
+    printf late > "{self.uploads}/images/late.png"
+fi
+exit $status
+""")
+        (self.bin / "find").chmod(0o755)
+        result = self.run_script(BACKUP)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.base / "late-added").exists())
+        [backup] = self.complete_backups()
+        manifest = dict(line.split("=", 1) for line in (backup / "manifest.txt").read_text().splitlines())
+        members = subprocess.run(["tar", "-tvzf", str(backup / "uploads.tar.gz")],
+                                 capture_output=True, text=True, check=True).stdout.splitlines()
+        archived_files = [line for line in members if line.startswith("-")]
+        self.assertEqual(int(manifest["upload_files"]), len(archived_files))
+        (self.bin / "find").unlink()
+        result = self.run_script(RESTORE, str(backup))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Restore verification passed.", result.stdout)
 
     def test_readable_option_file_is_rejected_before_connecting(self):
         self.option_file.chmod(0o644)

@@ -130,6 +130,11 @@ schema=$(mysql_query "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME 
 read -r DB_CHARSET DB_COLLATION <<<"$schema" || true
 [[ "${DB_CHARSET:-}" =~ ^[a-z0-9_]+$ && "${DB_COLLATION:-}" =~ ^[a-z0-9_]+$ ]] || fail "database not found: $BACKUP_DB_NAME"
 
+# Recorded so a backup of the wrong (for example pre-recovery) database is visible in the manifest.
+FLYWAY_VERSION=$(mysql_query "SELECT version FROM \`$BACKUP_DB_NAME\`.flyway_schema_history WHERE success = 1 AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1" 2>/dev/null) \
+    || FLYWAY_VERSION=''
+[[ "$FLYWAY_VERSION" =~ ^[0-9][0-9._]*$ ]] || FLYWAY_VERSION=unknown
+
 DB_FILE="database.sql.gz$SUFFIX"
 DUMP_STARTED=$(date -u +%s)
 # No --databases: the dump has no CREATE DATABASE/USE, so it can be restored under another name.
@@ -144,9 +149,13 @@ fi
 # --- uploads -------------------------------------------------------------------------------------
 UPLOAD_FILE="uploads.tar.gz$SUFFIX"
 LIST="$WORK/.upload-list"
-# Fix the member list first so the recorded file count matches the archive exactly.
-(cd -- "$UPLOAD_REAL" && find . \( -type d -o -type f \) -print0) >"$LIST" || fail 'could not list upload files'
-UPLOAD_FILES=$(cd -- "$UPLOAD_REAL" && find . -type f -print0 | tr -cd '\0' | wc -c)
+# One scan fixes the member list; the recorded count is derived from that same list, so it always
+# matches the archive even when files are added meanwhile. Each record is "<type><path>".
+(cd -- "$UPLOAD_REAL" && find . \( -type d -o -type f \) -printf '%y%p\0') >"$LIST.typed" \
+    || fail 'could not list upload files'
+UPLOAD_FILES=$(grep -zc '^f' "$LIST.typed" || true)
+sed -z 's/^.//' "$LIST.typed" >"$LIST" || fail 'could not list upload files'
+rm -f -- "$LIST.typed"
 tar --create --file=- --directory="$UPLOAD_REAL" --no-recursion --null --files-from="$LIST" \
     | gzip -c | encrypt >"$WORK/$UPLOAD_FILE" || fail 'archiving the upload directory failed'
 rm -f -- "$LIST"
@@ -163,6 +172,7 @@ created_at=$STAMP
 db_name=$BACKUP_DB_NAME
 db_charset=$DB_CHARSET
 db_collation=$DB_COLLATION
+flyway_version=$FLYWAY_VERSION
 db_file=$DB_FILE
 upload_dir=$UPLOAD_REAL
 upload_file=$UPLOAD_FILE
@@ -176,7 +186,7 @@ EOF
 (cd -- "$WORK" && sha256sum --check --strict --quiet SHA256SUMS) || fail 'checksum verification of the new backup failed'
 chmod 600 -- "$WORK"/*
 mv -T -- "$WORK" "$FINAL"
-echo "Backup written: $FINAL (release $RELEASE_ID, $UPLOAD_FILES upload files, ${WINDOW}s)"
+echo "Backup written: $FINAL (database $BACKUP_DB_NAME, Flyway $FLYWAY_VERSION, release $RELEASE_ID, $UPLOAD_FILES upload files, ${WINDOW}s)"
 
 # --- off-host copy (optional) --------------------------------------------------------------------
 HOOK_STATUS=0

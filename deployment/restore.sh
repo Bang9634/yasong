@@ -160,7 +160,7 @@ decompress "$BACKUP_DIR/$UPLOAD_FILE" | tar --extract --file=- --directory="$TAR
     || fail "extracting uploads failed; $TARGET_DIR may be partially restored"
 
 # --- 6. verification -----------------------------------------------------------------------------
-echo "Backup ${manifest[created_at]:-?} from release ${manifest[release_id]:-unknown}"
+echo "Backup ${manifest[created_at]:-?} of database $SOURCE_DB (Flyway ${manifest[flyway_version]:-unknown}) from release ${manifest[release_id]:-unknown}"
 mapfile -t tables < <(mysql_run -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '$TARGET_DB' AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME")
 (( ${#tables[@]} )) || fail "no tables were restored into $TARGET_DB"
 query=''

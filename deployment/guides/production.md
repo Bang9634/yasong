@@ -187,7 +187,7 @@ JAR 릴리스 보관(`releases/`)은 DB와 업로드 파일을 복구하지 못�
 
 - **자격증명**: 스크립트는 `.env`를 읽거나 실행하지 않습니다. DB 접속 정보는 관리자가 만든 MySQL 옵션 파일(root 소유, 600)을 `--defaults-extra-file`로만 전달하므로 명령행·프로세스 목록·환경변수에 비밀번호가 나타나지 않습니다. 옵션 파일 권한이 600보다 넓거나 소유자가 root/실행 계정이 아니면 접속 전에 중단합니다. 앱 계정 대신 읽기 전용 백업 계정을 쓰면 앱 비밀번호 교체와 무관하고, 백업 경로가 유출돼도 DB 변경 권한이 없습니다. `bootstrap-admin.sh`처럼 `systemd-run`으로 unit의 `EnvironmentFile`을 읽는 방식은 JDBC URL 해석과 비밀번호 전달(`MYSQL_PWD`)이 추가로 필요해 택하지 않았습니다.
 - **순서와 일관성**: `mysqldump --single-transaction`으로 InnoDB 스냅샷 하나를 먼저 덤프하고, 이어서 `FILE_UPLOAD_DIR` 루트 전체(공개 이미지뿐 아니라 하위의 비공개 첨부 디렉토리 포함)를 tar로 묶습니다. 앱은 새 파일을 먼저 저장한 뒤 DB에 참조를 기록하므로, 스냅샷이 참조하는 파일은 스냅샷 시점에 이미 존재합니다. 더 이상 참조하지 않는 파일은 커밋 뒤 `file.cleanup.delete-delay`(기본 10분)가 지나야 지워지므로, 덤프 시작부터 보관 완료까지가 이 지연보다 짧으면 스냅샷이 참조하는 파일은 보관본에 포함됩니다. 소요 시간은 manifest의 `consistency_window_seconds`에 기록하고 `BACKUP_MAX_WINDOW_SECONDS`(기본 540초)를 넘으면 경고합니다. 이 판단은 삭제가 지연 삭제 큐를 거친다는 현재 코드 기준이며, 덤프 뒤 생성된 파일은 DB 참조 없이 보관본에 들어갈 수 있습니다(복원 후 고아 파일 보고서로 확인 가능). 서비스를 멈추지 않으므로 완전한 동시점은 아닙니다. 완전한 동시점이 필요하면 짧은 중단을 감수하고 서비스를 멈춘 상태에서 백업합니다.
-- **출력**: `BACKUP_ROOT/<UTC 시각>/`에 `database.sql.gz`, `uploads.tar.gz`, `manifest.txt`(DB 이름·문자셋, 업로드 경로·파일 수, 실행 중인 release ID와 JAR SHA-256, 암호화 여부), `SHA256SUMS`를 만듭니다. 디렉토리는 700, 파일은 600입니다. 작업은 `.incomplete-*`에서 진행하고 검증이 끝난 뒤 이름을 바꾸므로, 실패한 실행은 완료 백업으로 남지 않습니다. `BACKUP_ROOT`가 업로드 디렉토리 안에 있거나 group/other 권한이 있으면 거부합니다.
+- **출력**: `BACKUP_ROOT/<UTC 시각>/`에 `database.sql.gz`, `uploads.tar.gz`, `manifest.txt`(DB 이름·문자셋·Flyway 버전, 업로드 경로·파일 수, 실행 중인 release ID와 JAR SHA-256, 암호화 여부), `SHA256SUMS`를 만듭니다. 디렉토리는 700, 파일은 600입니다. 작업은 `.incomplete-*`에서 진행하고 검증이 끝난 뒤 이름을 바꾸므로, 실패한 실행은 완료 백업으로 남지 않습니다. `BACKUP_ROOT`가 업로드 디렉토리 안에 있거나 group/other 권한이 있으면 거부합니다.
 - **보존**: 성공한 경우에만 최신 `BACKUP_KEEP`개(기본 14)를 남기고 오래된 완료 백업을 지웁니다. 하루 한 번 실행하면 14일치입니다. 이름 형식이 다른 디렉토리는 건드리지 않습니다.
 - **암호화(선택, 기본 비활성)**: `BACKUP_AGE_RECIPIENTS_FILE`에 [age](https://age-encryption.org/) 공개키 파일을 지정하면 덤프와 보관본을 평문 파일 없이 바로 암호화(`.age`)합니다. 개인키는 서버에 두지 않고 오프라인으로 보관합니다.
 - **외부 복사(선택, 기본 비활성)**: `BACKUP_OFFSITE_HOOK`에 실행 파일을 지정하면 로컬 백업 완료 후 `<hook> <백업 디렉토리>`로 호출합니다. 업로드 대상·자격증명은 hook과 그 설정 파일이 담당하고 저장소에는 넣지 않습니다.
@@ -262,7 +262,7 @@ sudo /usr/local/lib/yasong-art-gallery/restore.sh /var/backups/yasong-art-galler
 sudo RESTORE_AGE_IDENTITY_FILE=/root/<개인키 파일> /usr/local/lib/yasong-art-gallery/restore.sh /var/backups/yasong-art-gallery/<백업 이름>
 ```
 
-출력의 테이블별 행 수, Flyway 버전, 업로드 파일 수(manifest와 불일치하면 실패)를 기록하고 운영 DB의 같은 테이블 행 수와 비교합니다(운영 DB는 백업 이후 바뀌었을 수 있습니다). 가능하면 manifest의 release ID와 같은 JAR를 다른 포트로 띄워 복원 DB(`DB_URL`)와 복원 디렉토리(`FILE_UPLOAD_DIR`)로 화면·첨부를 확인합니다. 리허설 DB와 디렉토리에도 개인정보가 있으므로 확인 후 `DROP DATABASE`와 디렉토리 삭제로 정리합니다. 실행 날짜·백업 이름·소요 시간·결과만 비공개 운영 기록에 남깁니다.
+출력의 원본 DB 이름, 테이블별 행 수, Flyway 버전, 업로드 파일 수(manifest와 불일치하면 실패)를 기록하고 운영 DB의 같은 테이블 행 수와 비교합니다(운영 DB는 백업 이후 바뀌었을 수 있습니다). 가능하면 manifest의 release ID와 같은 JAR를 다른 포트로 띄워 복원 DB(`DB_URL`)와 복원 디렉토리(`FILE_UPLOAD_DIR`)로 화면·첨부를 확인합니다. 리허설 DB와 디렉토리에도 개인정보가 있으므로 확인 후 `DROP DATABASE`와 디렉토리 삭제로 정리합니다. 실행 날짜·백업 이름·소요 시간·결과만 비공개 운영 기록에 남깁니다.
 
 ### 실제 장애 복구 절차
 
@@ -288,6 +288,22 @@ sudo RESTORE_AGE_IDENTITY_FILE=/root/<개인키 파일> /usr/local/lib/yasong-ar
    기존 DB 이름을 그대로 써야 한다면 기존 DB를 비운 뒤 `--i-understand-live-target`으로 복원합니다. 이 경우에도 대상은 비어 있어야 합니다.
 5. 백업의 Flyway 버전이 현재 JAR보다 낮으면 시작 시 이후 마이그레이션이 적용됩니다. 백업이 현재 JAR보다 새 스키마라면 manifest의 release ID에 해당하는 JAR로 [수동 복구](#수동-복구)합니다.
 6. 서비스를 시작하고 화면·로그인·첨부를 확인합니다. 이전 DB와 `uploads.before-restore-*`는 정상 운영을 확인할 때까지 보존하고, 이후 보존 정책에 따라 정리합니다.
+7. **DB 이름을 바꿔 전환했다면 백업 대상도 함께 바꿉니다.** 바꾸지 않으면 이후 정기 백업이 성공으로 끝나도 복구 이후의 데이터가 아니라 이전 DB를 계속 담습니다.
+   - 백업 계정에 새 DB 권한을 주고, 이전 DB를 정리할 때 이전 권한을 회수합니다.
+
+     ```sql
+     GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON `<새 DB 이름>`.* TO 'yasong_backup'@'localhost';
+     REVOKE SELECT, SHOW VIEW, TRIGGER, LOCK TABLES ON `<이전 DB 이름>`.* FROM 'yasong_backup'@'localhost';
+     ```
+
+   - `sudoedit /etc/yasong-art-gallery/backup.env`로 `BACKUP_DB_NAME`을 `.env`의 `DB_URL`과 같은 새 DB 이름으로 바꿉니다. 업로드 경로를 바꿨다면 `BACKUP_UPLOAD_DIR`도 맞춥니다. 리허설용 `restore-mysql.cnf` 계정 권한과 `LIVE_DB_NAME` 사용 여부도 새 이름 기준으로 점검합니다.
+   - 수동 백업을 한 번 실행하고 새 백업의 `manifest.txt`에서 `db_name`이 새 DB 이름인지, `flyway_version`이 새 DB의 버전과 같은지 확인합니다. 가능하면 그 백업을 리허설 대상으로 복원해 행 수가 새 DB와 맞는지 봅니다.
+
+     ```bash
+     sudo systemctl start yasong-art-gallery-backup.service
+     sudo journalctl -u yasong-art-gallery-backup.service -n 20 --no-pager
+     sudo sh -c 'grep -E "^(db_name|flyway_version|upload_dir|upload_files)=" "$(ls -d /var/backups/yasong-art-gallery/2*Z | tail -1)/manifest.txt"'
+     ```
 
 ### 백업 정책 제안 (운영자 결정 필요)
 

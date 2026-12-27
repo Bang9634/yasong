@@ -18,7 +18,7 @@ class UploadStoragePathsTest {
     void absoluteStorageRootDoesNotLeakIntoPublicUrlsAndDeletionUsesTheSameRoot() throws Exception {
         UploadStoragePaths paths = new UploadStoragePaths(temporary.resolve("storage with spaces").toString());
         FileStorageService storage = new FileStorageService(paths);
-        byte[] body = "image bytes".getBytes();
+        byte[] body = UploadFixtures.png();
         String url = storage.saveFile(new MockMultipartFile("file", "sample.png", "image/png", body), "hero", "hero-");
 
         assertTrue(url.startsWith("/uploads/hero/hero-"));
@@ -60,7 +60,7 @@ class UploadStoragePathsTest {
     void documentsUseTheSameStablePublicPrefix() throws Exception {
         UploadStoragePaths paths = new UploadStoragePaths(temporary.toString());
         FileStorageService storage = new FileStorageService(paths);
-        String url = storage.saveDocumentFile(new MockMultipartFile("file", "guide.pdf", "application/pdf", "pdf bytes".getBytes()), "notices", "notice-");
+        String url = storage.saveDocumentFile(UploadFixtures.pdfUpload("file", "guide.pdf"), "notices", "notice-");
         assertTrue(url.startsWith("/uploads/notices/notice-"));
         assertTrue(Files.exists(paths.resolveUrl(url)));
     }

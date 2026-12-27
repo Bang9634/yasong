@@ -21,6 +21,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
+import com.bang9634.yasongmuseum.common.service.UploadFixtures;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class UploadHttpIntegrationTest {
@@ -57,7 +58,7 @@ class UploadHttpIntegrationTest {
 
     @Test
     void aSavedImageIsServedFromTheConfiguredDirectory() throws Exception {
-        byte[] expected = "temporary image content".getBytes();
+        byte[] expected = UploadFixtures.png();
         String url = storage.saveFile(new MockMultipartFile("file", "test.png", "image/png", expected), "hero", "hero-");
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + url)).GET().build();
         var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofByteArray());

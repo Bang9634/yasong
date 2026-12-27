@@ -143,6 +143,20 @@ class ImageReplacementIntegrationTest {
     }
 
     @Test
+    void truncatedWebpReplacementKeepsThePreviousFileAndReference() {
+        String oldUrl = seedFile("exhibitions");
+        Long id = seedExhibition(oldUrl);
+        var truncated = new MockMultipartFile("image", "new.webp", "image/webp", UploadFixtures.truncatedWebp());
+
+        assertThrows(FileUploadException.class, () ->
+            exhibitions.updateExhibition(id, exhibitionRequest("file-test-updated"), truncated));
+
+        assertEquals(oldUrl, exhibitionImage(id));
+        assertEquals(List.of(fileName(oldUrl)), files("exhibitions"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM pending_file_deletions", Integer.class));
+    }
+
+    @Test
     void failedCommitKeepsThePreviousFileAndRemovesTheNewOne() {
         String oldUrl = seedFile("exhibitions");
         Long id = seedExhibition(oldUrl);
@@ -307,7 +321,7 @@ class ImageReplacementIntegrationTest {
     }
 
     private static MockMultipartFile image(String name) {
-        return new MockMultipartFile("image", name, "image/webp", new byte[] {2});
+        return UploadFixtures.webpUpload("image", name);
     }
 
     private static boolean exists(String url) {

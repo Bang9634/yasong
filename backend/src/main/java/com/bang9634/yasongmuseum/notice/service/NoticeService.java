@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
+import com.bang9634.yasongmuseum.common.service.UploadContentInspector;
 import com.bang9634.yasongmuseum.notice.dto.CreateNoticeRequest;
 import com.bang9634.yasongmuseum.notice.dto.NoticeAttachmentResponse;
 import com.bang9634.yasongmuseum.notice.dto.NoticeResponse;
@@ -176,7 +177,7 @@ public class NoticeService {
                 .fileName(file.getOriginalFilename())
                 .fileUrl(fileUrl)
                 .fileSize(file.getSize())
-                .contentType(file.getContentType())
+                .contentType(UploadContentInspector.contentTypeOf(fileUrl))
                 .build();
 
         NoticeAttachment savedAttachment = noticeAttachmentRepository.save(attachment);

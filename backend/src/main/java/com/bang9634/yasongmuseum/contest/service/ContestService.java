@@ -13,6 +13,7 @@ import org.springframework.web.multipart.MultipartFile;
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.exception.ResourceNotFoundException;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
+import com.bang9634.yasongmuseum.common.service.UploadContentInspector;
 import com.bang9634.yasongmuseum.contest.dto.ContestAttachmentResponse;
 import com.bang9634.yasongmuseum.contest.dto.ContestResponse;
 import com.bang9634.yasongmuseum.contest.dto.CreateContestRequest;
@@ -161,7 +162,7 @@ public class ContestService {
                 .fileName(file.getOriginalFilename())
                 .fileUrl(fileUrl)
                 .fileSize(file.getSize())
-                .contentType(file.getContentType())
+                .contentType(UploadContentInspector.contentTypeOf(fileUrl))
                 .build();
 
         ContestAttachment savedAttachment = contestAttachmentRepository.save(attachment);

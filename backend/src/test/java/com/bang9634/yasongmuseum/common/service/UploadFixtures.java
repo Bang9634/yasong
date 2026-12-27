@@ -86,6 +86,17 @@ public final class UploadFixtures {
         return "%PDF-1.4\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n".getBytes(StandardCharsets.US_ASCII);
     }
 
+    /** A valid ZIP archive with no entries (only the end-of-central-directory record). */
+    public static byte[] emptyZip() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.finish();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return out.toByteArray();
+    }
+
     /** A small real ZIP archive, structurally like an OOXML/HWPX container. */
     public static byte[] zip() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();

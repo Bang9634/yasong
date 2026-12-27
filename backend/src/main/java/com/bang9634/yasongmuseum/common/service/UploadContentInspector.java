@@ -33,6 +33,8 @@ public final class UploadContentInspector {
     private static final byte[] WEBP_FORM_TYPE = "WEBP".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] PDF_SIGNATURE = "%PDF-".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] ZIP_LOCAL_FILE_SIGNATURE = {'P', 'K', 0x03, 0x04};
+    /** An archive with no entries consists only of the end-of-central-directory record. */
+    private static final byte[] ZIP_EMPTY_ARCHIVE_SIGNATURE = {'P', 'K', 0x05, 0x06};
     private static final byte[] OLE_SIGNATURE = {
         (byte) 0xD0, (byte) 0xCF, 0x11, (byte) 0xE0, (byte) 0xA1, (byte) 0xB1, 0x1A, (byte) 0xE1
     };
@@ -216,7 +218,8 @@ public final class UploadContentInspector {
     static boolean hasSignature(byte[] header, DocumentFamily family) {
         return switch (family) {
             case PDF -> startsWith(header, PDF_SIGNATURE);
-            case ZIP -> startsWith(header, ZIP_LOCAL_FILE_SIGNATURE);
+            case ZIP -> startsWith(header, ZIP_LOCAL_FILE_SIGNATURE)
+                || startsWith(header, ZIP_EMPTY_ARCHIVE_SIGNATURE);
             case OLE -> startsWith(header, OLE_SIGNATURE);
             case TEXT -> throw new IllegalArgumentException("Text is checked with isPlainText");
         };

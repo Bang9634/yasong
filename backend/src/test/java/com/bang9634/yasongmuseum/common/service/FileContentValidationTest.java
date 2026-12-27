@@ -169,6 +169,7 @@ class FileContentValidationTest {
         assertStoredDocument("slides.pptx", UploadFixtures.zip(), "application/vnd.openxmlformats-officedocument.presentationml.presentation");
         assertStoredDocument("form.hwpx", UploadFixtures.zip(), "application/x-hwpx");
         assertStoredDocument("bundle.zip", UploadFixtures.zip(), "application/zip");
+        assertStoredDocument("empty.zip", UploadFixtures.emptyZip(), "application/zip");
         assertStoredDocument("form.hwp", UploadFixtures.ole(), "application/x-hwp");
         assertStoredDocument("legacy.doc", UploadFixtures.ole(), "application/msword");
         assertStoredDocument("legacy.xls", UploadFixtures.ole(), "application/vnd.ms-excel");

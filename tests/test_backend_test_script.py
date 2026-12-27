@@ -44,6 +44,23 @@ sys.exit(int(os.environ.get('FAKE_MVN_STATUS', '0')))
 '''
 
 
+def is_running(pid):
+    """True while pid exists and is not a zombie (an unreaped orphan counts as stopped)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    stat = Path(f'/proc/{pid}/stat')
+    if stat.exists():
+        try:
+            state = stat.read_text().rsplit(')', 1)[1].split()[0]
+        except (OSError, IndexError):
+            return False
+    else:
+        state = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith('Z')
+
+
 class BackendTestScriptTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix='yasong test-backend ')
@@ -122,6 +139,16 @@ class BackendTestScriptTest(unittest.TestCase):
         self.assertTrue(name.startswith('yasong-test-db-'))
         self.assertEqual(self.docker_calls('rm'), [['docker', 'rm', '-f', '-v', name]])
 
+    def test_caller_db_name_and_user_do_not_break_or_change_the_run(self):
+        process = self.run_script(DB_NAME='caller_db', DB_USER='caller_user')
+        self.assertEqual(process.returncode, 0, process.stderr)
+        env = self.maven_call()[-1]
+        self.assertIn('/yasongmuseum_ci?', env['DB_URL'])
+        self.assertEqual(env['DB_USERNAME'], 'ci')
+        run = self.docker_calls('run')[0]
+        self.assertIn('MYSQL_DATABASE=yasongmuseum_ci', run)
+        self.assertIn('MYSQL_USER=ci', run)
+
     def test_jvm_and_maven_option_variables_do_not_reach_maven(self):
         injected = '-Dspring.datasource.url=jdbc:mysql://dev.example.invalid/x'
         process = self.run_script(JAVA_TOOL_OPTIONS=injected, JDK_JAVA_OPTIONS=injected, _JAVA_OPTIONS=injected,
@@ -164,9 +191,7 @@ class BackendTestScriptTest(unittest.TestCase):
                 process.kill()
         for pid in [maven_pid, forked_pid]:
             for _ in range(100):
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
+                if not is_running(pid):
                     break
                 subprocess.run(['sleep', '0.05'])
             else:

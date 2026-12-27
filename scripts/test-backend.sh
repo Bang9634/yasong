@@ -6,8 +6,8 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
 MYSQL_IMAGE=mysql:8.4
-DB_NAME=yasongmuseum_ci
-DB_USER=ci
+db_name=yasongmuseum_ci
+db_user=ci
 READY_TIMEOUT=${TEST_DB_READY_TIMEOUT:-180}
 keep_db=false
 host_port=""
@@ -94,7 +94,7 @@ cleanup() {
     if [[ "$started" == true ]]; then
         if [[ "$keep_db" == true ]]; then
             printf 'test-backend: kept container %s (127.0.0.1:%s, user %s, password %s, database %s)\n' \
-                "$container" "${host_port:-?}" "$DB_USER" "$db_password" "$DB_NAME" >&2
+                "$container" "${host_port:-?}" "$db_user" "$db_password" "$db_name" >&2
             printf 'test-backend: remove it with: docker rm -f -v %s\n' "$container" >&2
         else
             docker rm -f -v "$container" >/dev/null 2>&1 || \
@@ -122,8 +122,8 @@ docker run -d --name "$container" \
     --label yasong.test-db=true \
     --tmpfs /var/lib/mysql \
     -e MYSQL_ROOT_PASSWORD="$root_password" \
-    -e MYSQL_DATABASE="$DB_NAME" \
-    -e MYSQL_USER="$DB_USER" \
+    -e MYSQL_DATABASE="$db_name" \
+    -e MYSQL_USER="$db_user" \
     -e MYSQL_PASSWORD="$db_password" \
     -p "127.0.0.1:${host_port}:3306" \
     "$MYSQL_IMAGE" >/dev/null
@@ -137,7 +137,7 @@ host_port=${mapping##*:}
 printf 'test-backend: waiting for MySQL on 127.0.0.1:%s\n' "$host_port" >&2
 deadline=$((SECONDS + READY_TIMEOUT))
 until docker exec -e MYSQL_PWD="$db_password" "$container" \
-        mysql --protocol=TCP -h 127.0.0.1 -u "$DB_USER" -e 'SELECT 1' "$DB_NAME" >/dev/null 2>&1; do
+        mysql --protocol=TCP -h 127.0.0.1 -u "$db_user" -e 'SELECT 1' "$db_name" >/dev/null 2>&1; do
     if [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" != true ]]; then
         docker logs --tail 50 "$container" >&2 || true
         fail "MySQL container $container stopped during startup" 1
@@ -147,8 +147,8 @@ until docker exec -e MYSQL_PWD="$db_password" "$container" \
 done
 
 export SPRING_PROFILES_ACTIVE=prod
-export DB_URL="jdbc:mysql://127.0.0.1:${host_port}/${DB_NAME}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul"
-export DB_USERNAME="$DB_USER"
+export DB_URL="jdbc:mysql://127.0.0.1:${host_port}/${db_name}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Seoul"
+export DB_USERNAME="$db_user"
 export DB_PASSWORD="$db_password"
 JWT_SECRET=$(openssl rand -base64 64 | tr -d '\n')
 export JWT_SECRET

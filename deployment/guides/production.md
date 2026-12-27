@@ -20,6 +20,8 @@ Ubuntu/systemd 기반 JAR 배포의 상세 절차입니다. 셸 명령은 별도
 
 unit은 FILE_UPLOAD_DIR를 위 업로드 절대 경로로 지정합니다. 서버 .env의 FILE_UPLOAD_DIR로 변경할 수 있습니다. 공개 URL은 `/uploads/...`로 동일하고 기존 파일/DB URL을 이동·수정할 필요는 없습니다. 로컬 개발 스크립트는 저장소 루트 uploads를 사용하므로 소스 디렉토리 backend와 구분합니다.
 
+공지·공모전 첨부파일은 FILE_UPLOAD_DIR 아래 `private/` 디렉토리에 저장되며 앱이 처음 저장할 때 만듭니다(unit의 `UMask=0027`로 750 권한). 같은 업로드 디렉토리 안에 있으므로 업로드 백업 대상에 그대로 포함하고 소유자는 앱 계정으로 유지합니다. 이전 첨부파일은 기존 위치에 그대로 둡니다. 첨부파일은 앱의 다운로드 API로만 제공되고 앱의 `/uploads/` 핸들러는 첨부파일에 404를 응답하므로, Nginx는 `/uploads/`를 [템플릿](../nginx/yasongmuseum.conf)처럼 앱으로 프록시해야 하며 업로드 디렉토리를 `root`/`alias`로 직접 제공하면 안 됩니다. 이 변경 이전 버전의 JAR로 되돌리면 `/uploads/` 경로로 첨부파일이 다시 제공됩니다.
+
 서버에는 JDK 21, Python 3, OpenSSH/SFTP, util-linux(flock), coreutils가 필요합니다. Nginx와 TLS 인증서는 실제 서비스 도메인에 맞춰 준비합니다. 저장소의 Nginx 템플릿을 그대로 덮어쓰지 말고 대조합니다. 서버에서는 npm이나 Maven 빌드를 실행하지 않습니다.
 
 기존 `.env`에 `JWT_SECRET`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`가 있어야 합니다. 최초 설정에만 [백엔드 환경변수 예시](../../backend/.env.example)를 참고하고 비밀값은 서버에서 입력합니다. 기존 키와 환경파일은 유지합니다. 기본 upstream 포트는 8080이며, `SERVER_PORT`를 변경하면 Nginx와 배포 검사 주소도 함께 조정해야 합니다. systemd 환경파일에는 `export`를 쓰지 않고 `KEY=value` 형식을 사용합니다. 값은 로그나 Git에 출력하지 않습니다.

@@ -32,6 +32,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import com.bang9634.yasongmuseum.common.service.AttachmentStorage;
 import com.bang9634.yasongmuseum.user.entity.UserRole;
 
 /**
@@ -214,6 +215,114 @@ class AttachmentDownloadIntegrationTest {
         assertEquals(message(missing), message(response));
     }
 
+    @Test
+    void recordedAttachmentIsNotServedFromThePublicUploadPath() throws Exception {
+        // The seeded name carries no attachment prefix, like attachments stored under an older naming scheme.
+        long attachmentId = noticeAttachment("PUBLISHED", false);
+
+        assertEquals(404, get(fileUrl, null).statusCode());
+        assertEquals(404, get(fileUrl, token(UserRole.ADMIN)).statusCode());
+        assertEquals(200, get("/api/files/attachments/" + attachmentId, null).statusCode());
+    }
+
+    @Test
+    void hiddenNoticeAttachmentIsNotServedFromThePublicUploadPath() throws Exception {
+        long attachmentId = noticeAttachment("HIDDEN", false);
+
+        assertEquals(404, get(fileUrl, null).statusCode());
+        assertNotFoundLikeMissing("/api/files/attachments/" + attachmentId, null);
+    }
+
+    @Test
+    void contestAttachmentIsNotServedFromThePublicUploadPath() throws Exception {
+        String url = seed("contests", PREFIX + UUID.randomUUID() + ".pdf");
+        long attachmentId = contestAttachment(contest(), url);
+
+        assertEquals(404, get(url, null).statusCode());
+        assertEquals(200, get("/api/files/contest-attachments/" + attachmentId, null).statusCode());
+    }
+
+    @Test
+    void attachmentNamedFilesAreNotServedEvenWithoutARecord() throws Exception {
+        for (String url : new String[] {
+                seed("notices", AttachmentStorage.NOTICE_PREFIX + UUID.randomUUID() + ".pdf"),
+                seed("contests", AttachmentStorage.CONTEST_PREFIX + UUID.randomUUID() + ".png"),
+                seed("notices", "NOTICE-ATTACHMENT-" + UUID.randomUUID() + ".pdf")}) {
+            assertEquals(404, get(url, null).statusCode(), url);
+        }
+    }
+
+    @Test
+    void filesInThePrivateDirectoryAreNeverServed() throws Exception {
+        String url = seed(AttachmentStorage.NOTICE_DIRECTORY, PREFIX + UUID.randomUUID() + ".png");
+        String relative = url.substring("/uploads/".length());
+
+        assertEquals(404, get(url, null).statusCode());
+        // Spellings of the same path are rejected (400) by the request firewall or answered 404.
+        for (String spelling : new String[] {
+                "/uploads/./" + relative,
+                "/uploads/notices/../" + relative,
+                "/uploads/%70rivate/" + relative.substring("private/".length()),
+                "/uploads/PRIVATE/" + relative.substring("private/".length())}) {
+            var response = get(spelling, null);
+            assertTrue(response.statusCode() == 400 || response.statusCode() == 404,
+                spelling + " -> " + response.statusCode());
+            assertFalse(java.util.Arrays.equals(CONTENT, response.body()), spelling);
+        }
+    }
+
+    @Test
+    void aLinkInThePublicDirectoryDoesNotExposeAPrivateFile() throws Exception {
+        String target = seed(AttachmentStorage.NOTICE_DIRECTORY, PREFIX + UUID.randomUUID() + ".png");
+        Path link = UPLOADS.resolve("notice_content").resolve(PREFIX + UUID.randomUUID() + ".png");
+        Files.createDirectories(link.getParent());
+        Files.createSymbolicLink(link, UPLOADS.resolve(target.substring("/uploads/".length())));
+
+        assertEquals(404, get("/uploads/notice_content/" + link.getFileName(), null).statusCode());
+    }
+
+    @Test
+    void contentAndContestImagesAreStillServedFromThePublicUploadPath() throws Exception {
+        for (String url : new String[] {
+                seed("notice_content", "notice-content-" + UUID.randomUUID() + ".png"),
+                seed("contests", "contest-" + UUID.randomUUID() + ".png"),
+                seed("exhibitions", "exhibition-" + UUID.randomUUID() + ".png"),
+                seed("collections", "collection-" + UUID.randomUUID() + ".png")}) {
+            var response = get(url, null);
+            assertEquals(200, response.statusCode(), url);
+            assertArrayEquals(CONTENT, response.body());
+            assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("max-age"), url);
+        }
+    }
+
+    @Test
+    void missingUploadRespondsNotFound() throws Exception {
+        assertEquals(404, get("/uploads/notice_content/" + PREFIX + UUID.randomUUID() + ".png", null).statusCode());
+    }
+
+    @Test
+    void attachmentsInThePrivateDirectoryAreServedByTheDownloadApi() throws Exception {
+        String noticeUrl = seed(AttachmentStorage.NOTICE_DIRECTORY, AttachmentStorage.NOTICE_PREFIX + UUID.randomUUID() + ".pdf");
+        String contestUrl = seed(AttachmentStorage.CONTEST_DIRECTORY, AttachmentStorage.CONTEST_PREFIX + UUID.randomUUID() + ".pdf");
+
+        for (String path : new String[] {
+                "/api/files/attachments/" + noticeAttachment("PUBLISHED", false, noticeUrl, "application/pdf"),
+                "/api/files/contest-attachments/" + contestAttachment(contest(), contestUrl)}) {
+            var response = get(path, null);
+            assertEquals(200, response.statusCode(), path);
+            assertArrayEquals(CONTENT, response.body());
+            assertTrue(response.headers().firstValue("Content-Disposition").orElse("").startsWith("attachment;"));
+        }
+        assertEquals(404, get(noticeUrl, null).statusCode());
+        assertEquals(404, get(contestUrl, null).statusCode());
+    }
+
+    private static String seed(String directory, String name) throws IOException {
+        Files.createDirectories(UPLOADS.resolve(directory));
+        Files.write(UPLOADS.resolve(directory).resolve(name), CONTENT);
+        return "/uploads/" + directory + "/" + name;
+    }
+
     private void assertNotFoundLikeMissing(String path, String token) throws Exception {
         var response = get(path, token);
         var missing = get("/api/files/attachments/" + Long.MAX_VALUE, token);
@@ -292,9 +401,13 @@ class AttachmentDownloadIntegrationTest {
     }
 
     private long contestAttachment(long contestId) {
+        return contestAttachment(contestId, fileUrl);
+    }
+
+    private long contestAttachment(long contestId, String storedUrl) {
         return insert("INSERT INTO contest_attachments (contest_id, file_name, file_url, file_size, content_type, uploaded_at) "
                 + "VALUES (?, '안내.pdf', ?, ?, 'application/pdf', NOW())",
-            contestId, fileUrl, (long) CONTENT.length);
+            contestId, storedUrl, (long) CONTENT.length);
     }
 
     private long insert(String sql, Object... args) {

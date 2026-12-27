@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button';
 export interface UploadedAttachment {
   id: number;
   fileName: string;
-  fileUrl?: string;
   downloadUrl?: string;
   fileSize: number;
   contentType: string;

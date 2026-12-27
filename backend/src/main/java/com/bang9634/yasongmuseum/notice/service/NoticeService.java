@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
+import com.bang9634.yasongmuseum.common.service.AttachmentStorage;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.common.service.UploadContentInspector;
@@ -169,7 +170,7 @@ public class NoticeService {
                 .orElseThrow(() -> new NoticeNotFoundException("게시글을 찾을 수 없습니다."));
 
         // Save file with document validation
-        String fileUrl = fileOperations.storeDocument(file, "notices", "notice-attachment-");
+        String fileUrl = fileOperations.storeDocument(file, AttachmentStorage.NOTICE_DIRECTORY, AttachmentStorage.NOTICE_PREFIX);
 
         // Create attachment entity
         NoticeAttachment attachment = NoticeAttachment.builder()

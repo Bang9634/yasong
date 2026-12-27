@@ -13,7 +13,6 @@ import { renderNoticeContent } from '@/utils/noticeContent';
 interface NoticeAttachment {
   id: number;
   fileName: string;
-  fileUrl: string;
   downloadUrl: string;
   fileSize: number;
   contentType: string;

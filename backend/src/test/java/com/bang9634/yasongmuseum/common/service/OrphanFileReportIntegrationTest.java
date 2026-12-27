@@ -71,6 +71,7 @@ class OrphanFileReportIntegrationTest {
         jdbc.update("DELETE FROM exhibitions WHERE title LIKE 'file-test-%'");
         jdbc.update("DELETE FROM update_logs WHERE title LIKE 'file-test-%'");
         jdbc.update("DELETE FROM pending_file_deletions WHERE file_url LIKE '%orphan-test-%'");
+        jdbc.update("DELETE FROM notice_attachments WHERE file_url LIKE '%orphan-test-%'");
     }
 
     @Test
@@ -104,6 +105,20 @@ class OrphanFileReportIntegrationTest {
         for (String url : List.of(orphan, nestedOrphan, recent, stored, embedded, queued)) {
             assertTrue(Files.exists(path(url)), "Dry run must not delete " + url);
         }
+    }
+
+    @Test
+    void privateAttachmentFilesAreJudgedByTheirStoredReferences() {
+        String recorded = seedFile(AttachmentStorage.NOTICE_DIRECTORY, OLD);
+        String unrecorded = seedFile(AttachmentStorage.CONTEST_DIRECTORY, OLD);
+        jdbc.update("INSERT INTO notice_attachments (notice_id, file_name, file_url, file_size, content_type) "
+            + "VALUES (NULL, 'orphan-test.pdf', ?, 3, 'application/pdf')", recorded);
+
+        OrphanFileReport report = reports.report(7);
+
+        assertEquals(List.of(unrecorded), report.files().stream().map(OrphanFileReport.OrphanFile::url).toList());
+        assertEquals(2, report.scannedFiles());
+        assertEquals(1, report.referencedFiles());
     }
 
     @Test

@@ -1,5 +1,5 @@
 import { FileText, Download } from 'lucide-react';
-import { formatFileSize } from '@/utils/fileUtils';
+import { downloadFile, formatFileSize } from '@/utils/fileUtils';
 import { getFullImageUrl } from '@/utils/api';
 
 export interface Attachment {
@@ -16,12 +16,18 @@ interface AttachmentListProps {
   attachments: Attachment[];
   title?: string;
   theme?: 'light' | 'dark';
+  /**
+   * 로그인 토큰을 함께 보내 내려받는다.
+   * 관리자가 숨김/임시 저장 게시글의 첨부파일을 내려받을 때 필요하다.
+   */
+  authenticated?: boolean;
 }
 
-export function AttachmentList({ 
-  attachments, 
+export function AttachmentList({
+  attachments,
   title = '첨부파일',
-  theme = 'light'
+  theme = 'light',
+  authenticated = false,
 }: AttachmentListProps) {
   if (!attachments || attachments.length === 0) {
     return null;
@@ -54,29 +60,57 @@ export function AttachmentList({
         {title} ({attachments.length})
       </h3>
       <div className="space-y-2">
-        {attachments.map((attachment) => (
-          <a
-            key={attachment.id}
-            href={getFullImageUrl(attachment.downloadUrl)}
-            download={attachment.fileName}
-            className={`w-full flex items-center justify-between p-3 ${themeClasses.itemBg} border rounded-lg transition-colors group cursor-pointer`}
-          >
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-              <FileText className={`w-5 h-5 ${themeClasses.iconColor} flex-shrink-0`} />
-              <div className="flex-1 min-w-0 text-left">
-                <p className={`text-sm font-medium ${themeClasses.fileNameText} truncate`}>
-                  {attachment.fileName}
-                </p>
-                <p className={`text-xs ${themeClasses.fileSizeText}`}>
-                  {formatFileSize(attachment.fileSize)}
-                </p>
+        {attachments.map((attachment) => {
+          const itemClassName = `w-full flex items-center justify-between p-3 ${themeClasses.itemBg} border rounded-lg transition-colors group cursor-pointer`;
+          const content = (
+            <>
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <FileText className={`w-5 h-5 ${themeClasses.iconColor} flex-shrink-0`} />
+                <div className="flex-1 min-w-0 text-left">
+                  <p className={`text-sm font-medium ${themeClasses.fileNameText} truncate`}>
+                    {attachment.fileName}
+                  </p>
+                  <p className={`text-xs ${themeClasses.fileSizeText}`}>
+                    {formatFileSize(attachment.fileSize)}
+                  </p>
+                </div>
               </div>
-            </div>
-            <Download 
-              className={`w-5 h-5 ${themeClasses.iconColor} ${themeClasses.downloadIconHover} flex-shrink-0 transition-colors`} 
-            />
-          </a>
-        ))}
+              <Download
+                aria-hidden="true"
+                className={`w-5 h-5 ${themeClasses.iconColor} ${themeClasses.downloadIconHover} flex-shrink-0 transition-colors`}
+              />
+            </>
+          );
+
+          // 인증 다운로드는 토큰 헤더가 필요하므로 새 탭 등으로 열 수 있는 링크 대신 버튼으로 둔다.
+          if (authenticated) {
+            return (
+              <button
+                key={attachment.id}
+                type="button"
+                aria-label={`${attachment.fileName} 다운로드`}
+                onClick={() => {
+                  downloadFile(getFullImageUrl(attachment.downloadUrl), attachment.fileName, { withAuth: true })
+                    .catch(() => alert('첨부파일을 내려받지 못했습니다.'));
+                }}
+                className={itemClassName}
+              >
+                {content}
+              </button>
+            );
+          }
+
+          return (
+            <a
+              key={attachment.id}
+              href={getFullImageUrl(attachment.downloadUrl)}
+              download={attachment.fileName}
+              className={itemClassName}
+            >
+              {content}
+            </a>
+          );
+        })}
       </div>
     </div>
   );

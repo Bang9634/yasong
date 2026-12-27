@@ -1,17 +1,19 @@
 package com.bang9634.yasongmuseum.common.exception;
 
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.validation.FieldError;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 import com.bang9634.yasongmuseum.auth.exception.TooManyLoginAttemptsException;
 import com.bang9634.yasongmuseum.common.dto.ErrorResponse;
@@ -48,20 +50,48 @@ public class GlobalExceptionHandler {
         MethodArgumentNotValidException ex,
         WebRequest request) {
         
-        String message = ex.getBindingResult().getFieldErrors().stream()
-            .map(FieldError::getDefaultMessage)
+        // Field errors first, then class-level errors that are not bound to a field.
+        String message = Stream.concat(
+                ex.getBindingResult().getFieldErrors().stream(),
+                ex.getBindingResult().getGlobalErrors().stream())
+            .map(MessageSourceResolvable::getDefaultMessage)
             .collect(Collectors.joining(", "));
         
         log.warn("Validation Error: {}", message);
 
-        ErrorResponse errorResponse = ErrorResponse.builder()
-            .status(HttpStatus.BAD_REQUEST.value())
-            .error("Validation Failed")
-            .message(message)
-            .path(request.getDescription(false).replace("uri=", ""))
-            .build();
-        
-        return new ResponseEntity<>(errorResponse, HttpStatus.BAD_REQUEST);
+        return badRequest(message, request);
+    }
+
+    @ExceptionHandler(InvalidRequestException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidRequestException(
+        InvalidRequestException ex,
+        WebRequest request) {
+
+        log.warn("Validation Error: {}", ex.getMessage());
+
+        return badRequest(ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleNotReadableException(
+        HttpMessageNotReadableException ex,
+        WebRequest request) {
+
+        // The parser message can echo request content, so it is not returned or logged.
+        log.warn("Validation Error: unreadable request body");
+
+        return badRequest("요청 본문의 형식이 올바르지 않습니다.", request);
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ErrorResponse> handleMissingPartException(
+        MissingServletRequestPartException ex,
+        WebRequest request) {
+
+        String message = ex.getRequestPartName() + " 요청 항목은 필수입니다.";
+        log.warn("Validation Error: {}", message);
+
+        return badRequest(message, request);
     }
     
     @ExceptionHandler(HandlerMethodValidationException.class)

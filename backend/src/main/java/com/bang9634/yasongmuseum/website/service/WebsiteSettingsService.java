@@ -114,9 +114,14 @@ public class WebsiteSettingsService {
      * 
      * @param key Setting key
      * @param value Setting value
+     * @throws com.bang9634.yasongmuseum.common.exception.InvalidRequestException
+     *         when the key is too long, names an image setting, or names a
+     *         footer link setting and the value is not an http(s) URL or "-"
      */
     @Transactional
     public void updateTextSetting(String key, String value) {
+        TextSettingRules.validate(key, value);
+
         WebsiteSettings setting = websiteSettingsRepository.findBySettingKey(key)
                 .orElse(WebsiteSettings.builder()
                         .settingKey(key)

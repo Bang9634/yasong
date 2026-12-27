@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { websiteAPI } from '@/utils/api';
+import { toFooterLinkValue } from '@/utils/externalUrl';
 
 interface FooterData {
   phone: string;
@@ -53,19 +54,19 @@ export function FooterSettingsForm({ initialData }: FooterManagementProps) {
 
       // 소셜미디어 링크는 값이 있을 때만 저장
       if (facebookUrl || facebookEnabled) {
-        promises.push(websiteAPI.updateTextSetting('footer_facebook_url', facebookUrl || '-'));
+        promises.push(websiteAPI.updateTextSetting('footer_facebook_url', toFooterLinkValue(facebookUrl)));
         promises.push(websiteAPI.updateTextSetting('footer_facebook_enabled', facebookEnabled ? 'true' : 'false'));
       }
       if (instagramUrl || instagramEnabled) {
-        promises.push(websiteAPI.updateTextSetting('footer_instagram_url', instagramUrl || '-'));
+        promises.push(websiteAPI.updateTextSetting('footer_instagram_url', toFooterLinkValue(instagramUrl)));
         promises.push(websiteAPI.updateTextSetting('footer_instagram_enabled', instagramEnabled ? 'true' : 'false'));
       }
       if (youtubeUrl || youtubeEnabled) {
-        promises.push(websiteAPI.updateTextSetting('footer_youtube_url', youtubeUrl || '-'));
+        promises.push(websiteAPI.updateTextSetting('footer_youtube_url', toFooterLinkValue(youtubeUrl)));
         promises.push(websiteAPI.updateTextSetting('footer_youtube_enabled', youtubeEnabled ? 'true' : 'false'));
       }
       if (kakaoUrl || kakaoEnabled) {
-        promises.push(websiteAPI.updateTextSetting('footer_kakao_url', kakaoUrl || '-'));
+        promises.push(websiteAPI.updateTextSetting('footer_kakao_url', toFooterLinkValue(kakaoUrl)));
         promises.push(websiteAPI.updateTextSetting('footer_kakao_enabled', kakaoEnabled ? 'true' : 'false'));
       }
       await Promise.all(promises);
@@ -73,7 +74,8 @@ export function FooterSettingsForm({ initialData }: FooterManagementProps) {
       alert('푸터 정보가 성공적으로 업데이트되었습니다.');
     } catch (error) {
       console.error('Failed to update footer:', error);
-      alert('업데이트에 실패했습니다.');
+      const message = error instanceof Error ? error.message : '';
+      alert(message ? `업데이트에 실패했습니다.\n\n${message}` : '업데이트에 실패했습니다.');
     }
   };
 

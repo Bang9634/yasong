@@ -24,6 +24,7 @@ import com.bang9634.yasongmuseum.notice.dto.NoticeResponse;
 import com.bang9634.yasongmuseum.notice.dto.UpdateNoticeRequest;
 import com.bang9634.yasongmuseum.notice.entity.Notice;
 import com.bang9634.yasongmuseum.notice.entity.NoticeAttachment;
+import com.bang9634.yasongmuseum.notice.entity.NoticeStatus;
 import com.bang9634.yasongmuseum.notice.exception.NoticeAlreadyDeletedException;
 import com.bang9634.yasongmuseum.notice.exception.NoticeNotFoundException;
 import com.bang9634.yasongmuseum.notice.repository.NoticeAttachmentRepository;
@@ -121,8 +122,8 @@ public class NoticeService {
                 .title(request.getTitle())
                 .content(request.getContent())
                 .category(request.getCategory())
-                .isPinned(request.getIsPinned())
-                .status(request.getStatus())
+                .isPinned(request.getIsPinned() != null ? request.getIsPinned() : false)
+                .status(request.getStatus() != null ? request.getStatus() : NoticeStatus.PUBLISHED)
                 .author(author)
                 .viewCount(0)
                 .build();
@@ -141,8 +142,13 @@ public class NoticeService {
         notice.setTitle(request.getTitle());
         notice.setContent(request.getContent());
         notice.setCategory(request.getCategory());
-        notice.setIsPinned(request.getIsPinned());
-        notice.setStatus(request.getStatus());
+        // Optional fields: omitted or null keeps the current value.
+        if (request.getIsPinned() != null) {
+            notice.setIsPinned(request.getIsPinned());
+        }
+        if (request.getStatus() != null) {
+            notice.setStatus(request.getStatus());
+        }
 
         Notice updatedNotice = noticeRepository.save(notice);
         log.info("Notice updated successfully: {}", updatedNotice.getId());

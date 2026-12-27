@@ -59,6 +59,15 @@ GRANT ALL PRIVILEGES ON yasongmuseum.* TO 'yasongmuseum'@'localhost';
 - 문서: pdf는 `%PDF-`, docx·xlsx·pptx·hwpx·zip은 ZIP, doc·xls·ppt·hwp는 OLE 복합 문서 시그니처로 시작해야 합니다. 압축 내부는 열어 보지 않습니다. txt는 NUL 등 제어 문자가 있으면 거부합니다(UTF-16 텍스트 포함).
 - 첨부파일의 Content-Type은 클라이언트가 보낸 값이 아니라 검사 후 저장한 확장자로 정합니다.
 
+## 첨부파일 저장 위치와 제공
+
+공지·공모전 첨부파일은 다운로드 API(`/api/files/attachments/{id}`, `/api/files/contest-attachments/{id}`)로만 제공합니다. 이 API는 상위 게시글의 조회 규칙을 따릅니다. 응답의 첨부 정보에는 저장 경로(`fileUrl`)를 담지 않고 `downloadUrl`만 담습니다.
+
+- 새 첨부파일은 업로드 루트의 `private/notices/`, `private/contests/`에 저장합니다. DB에는 다른 업로드와 같은 `/uploads/private/...` 형식의 저장 참조가 남으므로 삭제, 참조 확인, 고아 파일 보고서가 같은 방식으로 동작합니다.
+- 이전에 저장된 첨부파일(`notices/notice-attachment-*`, `contests/contest-attachment-*` 등)은 옮기지 않습니다.
+- 공개 `/uploads/**` 핸들러는 `private/` 아래 파일과 첨부 접두사(`notice-attachment-`, `contest-attachment-`)로 시작하는 파일에 404를 응답합니다. 이전 첨부 저장 위치인 `notices/`, `contests/` 아래 파일은 추가로 `notice_attachments`·`contest_attachments`에 기록된 파일 이름과 대조하며, 이 조회에 실패하면 404를 응답합니다. 본문·대표 이미지는 계속 `/uploads/...`로 제공됩니다.
+- DB 조회는 `notices/`, `contests/` 아래 파일 요청에만 하며 결과를 캐시하지 않습니다. 그 밖의 이미지는 DB 없이 판정합니다. 없는 업로드 경로도 404로 응답합니다.
+
 ## 업로드 파일 정리
 
 이미지·첨부의 저장, 교체, 삭제는 DB 트랜잭션 결과에 맞춰 파일을 정리합니다. 새 파일은 롤백되면 지우고, 이전 파일은 커밋된 뒤 다른 데이터나 본문이 참조하지 않을 때만 지웁니다. 삭제 예정 파일은 같은 트랜잭션에서 `pending_file_deletions` 테이블에 기록되고, 유예 시간이 지난 뒤 주기 작업이 참조를 다시 확인하여 지웁니다. 유예 시간 동안 저장되는 공지 본문이나 약력 JSON 같은 새 참조는 보호됩니다. 삭제에 실패하거나 서버가 중단되어도 기록이 남아 다시 시도합니다.

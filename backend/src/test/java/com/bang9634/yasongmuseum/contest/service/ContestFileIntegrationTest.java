@@ -25,6 +25,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.bang9634.yasongmuseum.common.service.AttachmentStorage;
 import com.bang9634.yasongmuseum.common.service.PendingFileDeletions;
 import com.bang9634.yasongmuseum.common.service.UploadFixtures;
 import com.bang9634.yasongmuseum.contest.dto.UpdateContestRequest;
@@ -182,6 +183,44 @@ class ContestFileIntegrationTest {
 
         assertEquals(sorted(imageUrl), files());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM contest_attachments WHERE contest_id = ?", Integer.class, id));
+    }
+
+    @Test
+    void uploadedAttachmentIsStoredInThePrivateDirectoryAndRemovedAfterItsDeletionCommits() {
+        String imageUrl = seedFile("contest-");
+        Long id = seedContest(imageUrl);
+
+        var response = contests.uploadAttachment(id, UploadFixtures.pdfUpload("file", "안내.pdf"));
+        String stored = jdbc.queryForObject(
+            "SELECT file_url FROM contest_attachments WHERE id = ?", String.class, response.getId());
+
+        assertTrue(stored.startsWith("/uploads/" + AttachmentStorage.CONTEST_DIRECTORY + "/"
+            + AttachmentStorage.CONTEST_PREFIX), stored);
+        assertTrue(Files.isRegularFile(path(stored)));
+        assertEquals(sorted(imageUrl), files(), "The public contest directory receives no attachment");
+
+        transactions.executeWithoutResult(status -> contests.deleteAttachment(id, response.getId()));
+        assertTrue(Files.exists(path(stored)), "Kept until the queued deletion is due");
+        flushDeletions();
+
+        assertFalse(Files.exists(path(stored)));
+        assertEquals(sorted(imageUrl), files());
+    }
+
+    @Test
+    void deletingAContestRemovesAttachmentsFromBothStorageLocations() {
+        String imageUrl = seedFile("contest-");
+        String legacyAttachment = seedFile("contest-attachment-");
+        Long id = seedContest(imageUrl, legacyAttachment);
+        String privateAttachment = jdbc.queryForObject("SELECT file_url FROM contest_attachments WHERE id = ?",
+            String.class, contests.uploadAttachment(id, UploadFixtures.pdfUpload("file", "안내.pdf")).getId());
+
+        contests.deleteContest(id);
+        flushDeletions();
+
+        assertFalse(Files.exists(path(privateAttachment)));
+        assertFalse(Files.exists(path(legacyAttachment)));
+        assertEquals(List.of(), files());
     }
 
     /** Makes every queued deletion due and runs the job the scheduler would run. */

@@ -16,7 +16,7 @@ public final class Pagination {
     /**
      * Largest valid 1-based page number.
      * Keeps the row offset {@code (page - 1) * limit} within int range for
-     * every allowed limit: 100,000 * 1,000 = 100,000,000 &lt; 2,147,483,647.
+     * every allowed limit: 100,000 * 100 = 10,000,000 &lt; 2,147,483,647.
      */
     public static final long MAX_PAGE = 100_000;
 
@@ -25,13 +25,6 @@ public final class Pagination {
 
     /** Largest page size accepted by list endpoints. */
     public static final long MAX_LIMIT = 100;
-
-    /**
-     * Largest page size accepted by the public notice list.
-     * The notice detail page currently loads up to 1000 notices to find
-     * the previous and next entries.
-     */
-    public static final long MAX_NOTICE_LIMIT = 1000;
 
     public static final String PAGE_MESSAGE = "page는 {value} 이상이어야 합니다.";
     public static final String MAX_PAGE_MESSAGE = "page는 {value} 이하여야 합니다.";

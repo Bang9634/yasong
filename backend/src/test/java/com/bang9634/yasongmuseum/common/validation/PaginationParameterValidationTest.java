@@ -77,7 +77,7 @@ class PaginationParameterValidationTest {
     static Stream<Arguments> listEndpoints() {
         return Stream.of(
             Arguments.of("/api/collections", 100),
-            Arguments.of("/api/notices", 1000),
+            Arguments.of("/api/notices", 100),
             Arguments.of("/api/management/notices", 100),
             Arguments.of("/api/exhibitions", 100),
             Arguments.of("/api/updates", 100),
@@ -162,7 +162,7 @@ class PaginationParameterValidationTest {
 
     @Test
     void rejectedRequestsDoNotReachTheService() throws Exception {
-        mockMvc.perform(get("/api/notices").param("limit", "1001"))
+        mockMvc.perform(get("/api/notices").param("limit", "101"))
             .andExpect(status().isBadRequest());
         verifyNoInteractions(noticeService);
     }

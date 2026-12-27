@@ -48,6 +48,7 @@ export function NoticeDetailPage() {
   const canManage = user && isManagerOrAbove(user.role);
 
   useEffect(() => {
+    let cancelled = false;
     const fetchNotice = async () => {
       if (!id) {
         setError('잘못된 접근입니다.');
@@ -55,33 +56,41 @@ export function NoticeDetailPage() {
         return;
       }
 
+      setPrevNotice(null);
+      setNextNotice(null);
+
       try {
         setIsLoading(true);
+        setError(null);
         const data = canManage
                     ? await noticeAPI.getNoticeById(id) 
                     : await noticeAPI.getVisibleNoticeById(id);
+        if (cancelled) return;
         setNotice(data);
 
-        // 전체 공지사항 목록 가져와서 이전/다음 글 찾기
-        const allNotices = await noticeAPI.getNotices({ page: 1, limit: 1000 });
-        const noticesList = allNotices.content || [];
-        const currentIndex = noticesList.findIndex((n: any) => n.id === parseInt(id));
-        
-        if (currentIndex > 0) {
-          setNextNotice({ id: noticesList[currentIndex - 1].id, title: noticesList[currentIndex - 1].title });
-        }
-        if (currentIndex < noticesList.length - 1) {
-          setPrevNotice({ id: noticesList[currentIndex + 1].id, title: noticesList[currentIndex + 1].title });
+        // 이전/다음 글은 공개 공지사항 기준이다. 공개되지 않은 글(관리자 조회)이거나
+        // 조회에 실패해도 본문 표시는 유지한다.
+        try {
+          const navigation = await noticeAPI.getVisibleNoticeNavigation(id);
+          if (cancelled) return;
+          setPrevNotice(navigation.previous);
+          setNextNotice(navigation.next);
+        } catch (err) {
+          console.error('이전/다음 글 조회 실패:', err);
         }
       } catch (err) {
+        if (cancelled) return;
         console.error('공지사항 조회 실패:', err);
         setError('공지사항을 불러오는데 실패했습니다.');
       } finally {
-        setIsLoading(false);
+        if (!cancelled) setIsLoading(false);
       }
     };
 
     fetchNotice();
+    return () => {
+      cancelled = true;
+    };
   }, [id, canManage]);
 
   // SEO 설정 (공지사항이 로드되면 실행)

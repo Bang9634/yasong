@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
+import com.bang9634.yasongmuseum.notice.dto.NoticeNavigationResponse;
 import com.bang9634.yasongmuseum.notice.dto.NoticeResponse;
 import com.bang9634.yasongmuseum.notice.service.NoticeService;
 
@@ -43,7 +44,7 @@ public class NoticeController {
             @Max(value = Pagination.MAX_PAGE, message = Pagination.MAX_PAGE_MESSAGE) int page,
             @RequestParam(defaultValue = "10")
             @Min(value = Pagination.MIN_LIMIT, message = Pagination.MIN_LIMIT_MESSAGE)
-            @Max(value = Pagination.MAX_NOTICE_LIMIT, message = Pagination.MAX_LIMIT_MESSAGE) int limit,
+            @Max(value = Pagination.MAX_LIMIT, message = Pagination.MAX_LIMIT_MESSAGE) int limit,
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String category
     ) {
@@ -56,5 +57,14 @@ public class NoticeController {
     public ResponseEntity<NoticeResponse> getVisibleNotice(@PathVariable Long id) {
         NoticeResponse notice = noticeService.getVisibleNoticeById(id);
         return ResponseEntity.ok(notice);
+    }
+
+    /**
+     * Previous and next visible notices for the detail page, in public list order.
+     * Returns 404 for notices that the detail endpoint would not show.
+     */
+    @GetMapping("/{id}/navigation")
+    public ResponseEntity<NoticeNavigationResponse> getVisibleNoticeNavigation(@PathVariable Long id) {
+        return ResponseEntity.ok(noticeService.getVisibleNoticeNavigation(id));
     }
 }

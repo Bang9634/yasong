@@ -116,6 +116,7 @@ public class UserService {
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+        userRepository.incrementTokenVersion(user.getId());
 
         log.info("Password changed successfully: {}", username);
     }
@@ -141,8 +142,11 @@ public class UserService {
         if (newRole != UserRole.ADMIN) {
             ensureAnotherAdministratorRemains(administrators, user);
         }
-        user.setRole(newRole);
-        userRepository.save(user);
+        if (previousRole != newRole) {
+            user.setRole(newRole);
+            userRepository.save(user);
+            userRepository.incrementTokenVersion(user.getId());
+        }
 
         Long targetId = user.getId();
         String actor = currentActor();

@@ -1,4 +1,4 @@
-import { apiCall, API_BASE_URL } from './client';
+import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
 /**
  * Contest API
@@ -27,15 +27,6 @@ export const contestAPI = {
     }
 
     return apiCall(`/api/contests?${queryParams.toString()}`, {
-      method: 'GET'
-    });
-  },
-
-  /**
-   * 전체 공모전 조회 (공개)
-   */
-  getAllContests: async () => {
-    return apiCall('/api/contests?page=1&limit=1000', {
       method: 'GET'
     });
   },
@@ -94,12 +85,8 @@ export const contestAPI = {
     formData.append('data', jsonBlob);
     formData.append('image', imageFile);
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/contests`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/contests`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -132,12 +119,8 @@ export const contestAPI = {
       formData.append('image', imageFile);
     }
 
-    const token = localStorage.getItem('token');
-    const response = await fetch(`${API_BASE_URL}/api/management/contests/${id}`, {
+    const response = await authorizedFetch(`${API_BASE_URL}/api/management/contests/${id}`, {
       method: 'PUT',
-      headers: {
-        'Authorization': `Bearer ${token}`
-      },
       body: formData
     });
 
@@ -166,16 +149,10 @@ export const contestAPI = {
     const formData = new FormData();
     formData.append('file', file);
 
-    const token = localStorage.getItem('token');
-    const headers: Record<string, string> = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
 
     const url = `${API_BASE_URL}/api/management/contests/${contestId}/attachments`;
-    const response = await fetch(url, {
+    const response = await authorizedFetch(url, {
       method: 'POST',
-      headers,
       body: formData,
     });
 

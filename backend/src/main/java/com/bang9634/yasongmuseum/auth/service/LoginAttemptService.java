@@ -1,148 +1,232 @@
 package com.bang9634.yasongmuseum.auth.service;
 
-import java.time.LocalDateTime;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
  * Service for tracking and preventing brute-force login attempts.
  * Implements IP-based and account-based rate limiting.
+ *
+ * <p>Each key may fail {@value #MAX_ATTEMPTS} times within a window of
+ * {@link #BLOCK_DURATION} that starts at its first failure. Expired entries are
+ * removed periodically, and each table holds at most a fixed number of keys.
+ * When a table is full, only keys that are not currently blocked can be evicted,
+ * so filling the table never lifts an active block.</p>
+ *
+ * <p>Username keys are trimmed and lower-cased ({@link Locale#ROOT}) so that spellings the
+ * database resolves to the same account share one counter.</p>
+ *
+ * <p>Design trade-offs (intentional):</p>
+ * <ul>
+ *   <li>The block check and the failure record are separate steps, so a concurrent burst
+ *       may record a few failures beyond the limit before the block takes effect.</li>
+ *   <li>When a table is full of active blocks, a new key is not tracked until space frees
+ *       up; existing blocks are kept rather than evicted.</li>
+ * </ul>
  */
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class LoginAttemptService {
-     
-    private static final int MAX_ATTEMPTS = 5;
-    private static final int BLOCK_DURATION_MINUTES = 15;
-    
-    // IP Address -> Login Attempt Info
-    private final ConcurrentMap<String, LoginAttempt> ipAttempts = new ConcurrentHashMap<>();
-    
-    // Username -> Login Attempt Info
-    private final ConcurrentMap<String, LoginAttempt> usernameAttempts = new ConcurrentHashMap<>();
-    
+
+    static final int MAX_ATTEMPTS = 5;
+    static final Duration BLOCK_DURATION = Duration.ofMinutes(15);
+    static final int DEFAULT_MAX_TRACKED_KEYS = 10_000;
+
+    private final Clock clock;
+    private final AttemptTable ipAttempts;
+    private final AttemptTable usernameAttempts;
+
+    @Autowired
+    public LoginAttemptService() {
+        this(Clock.systemUTC(), DEFAULT_MAX_TRACKED_KEYS);
+    }
+
+    LoginAttemptService(Clock clock, int maxTrackedKeys) {
+        if (maxTrackedKeys < 1) {
+            throw new IllegalArgumentException("maxTrackedKeys must be positive");
+        }
+        this.clock = clock;
+        this.ipAttempts = new AttemptTable("IP", maxTrackedKeys);
+        this.usernameAttempts = new AttemptTable("username", maxTrackedKeys);
+    }
+
     /**
      * Check if IP is blocked due to too many failed attempts
      */
     public boolean isIpBlocked(String ipAddress) {
-        LoginAttempt attempt = ipAttempts.get(ipAddress);
-        if (attempt == null) {
-            return false;
-        }
-        
-        if (attempt.isExpired()) {
-            ipAttempts.remove(ipAddress);
-            return false;
-        }
-        
-        return attempt.getAttemptCount() >= MAX_ATTEMPTS;
+        return ipAttempts.isBlocked(ipAddress, clock.instant());
     }
-    
+
     /**
      * Check if username is blocked due to too many failed attempts
      */
     public boolean isUsernameBlocked(String username) {
-        LoginAttempt attempt = usernameAttempts.get(username);
-        if (attempt == null) {
-            return false;
-        }
-        
-        if (attempt.isExpired()) {
-            usernameAttempts.remove(username);
-            return false;
-        }
-        
-        return attempt.getAttemptCount() >= MAX_ATTEMPTS;
+        return usernameAttempts.isBlocked(usernameKey(username), clock.instant());
     }
-    
+
     /**
      * Record a failed login attempt
      */
     public void loginFailed(String ipAddress, String username) {
-        // Track by IP
-        ipAttempts.compute(ipAddress, (key, attempt) -> {
-            if (attempt == null || attempt.isExpired()) {
-                return new LoginAttempt(1);
-            }
-            attempt.incrementAttempt();
-            return attempt;
-        });
-        
-        // Track by username
-        usernameAttempts.compute(username, (key, attempt) -> {
-            if (attempt == null || attempt.isExpired()) {
-                return new LoginAttempt(1);
-            }
-            attempt.incrementAttempt();
-            return attempt;
-        });
-        
-        log.warn("Failed login attempt - IP: {}, Username: {}, IP Attempts: {}, Username Attempts: {}", 
-            ipAddress, username, 
-            ipAttempts.get(ipAddress).getAttemptCount(),
-            usernameAttempts.get(username).getAttemptCount());
+        Instant now = clock.instant();
+        int ipCount = ipAttempts.recordFailure(ipAddress, now);
+        int usernameCount = usernameAttempts.recordFailure(usernameKey(username), now);
+
+        log.warn("Failed login attempt - IP: {}, Username: {}, IP Attempts: {}, Username Attempts: {}",
+            ipAddress, username, ipCount, usernameCount);
     }
-    
+
     /**
      * Clear attempts on successful login
      */
     public void loginSucceeded(String ipAddress, String username) {
         ipAttempts.remove(ipAddress);
-        usernameAttempts.remove(username);
+        usernameAttempts.remove(usernameKey(username));
         log.info("Login succeeded - cleared attempts for IP: {}, Username: {}", ipAddress, username);
     }
-    
+
     /**
      * Get remaining time in minutes for blocked IP/username
      */
     public int getRemainingBlockTime(String key, boolean isIp) {
-        LoginAttempt attempt = isIp ? ipAttempts.get(key) : usernameAttempts.get(key);
-        if (attempt == null || attempt.isExpired()) {
-            return 0;
-        }
-        
-        long minutesElapsed = java.time.Duration.between(
-            attempt.getFirstAttemptTime(), 
-            LocalDateTime.now()
-        ).toMinutes();
-        
-        return (int) Math.max(0, BLOCK_DURATION_MINUTES - minutesElapsed);
+        Instant now = clock.instant();
+        AttemptTable table = isIp ? ipAttempts : usernameAttempts;
+        return table.find(isIp ? key : usernameKey(key), now)
+            .map(attempt -> {
+                long minutesElapsed = Duration.between(attempt.firstAttemptTime(), now).toMinutes();
+                return (int) Math.max(0, BLOCK_DURATION.toMinutes() - minutesElapsed);
+            })
+            .orElse(0);
     }
-    
+
     /**
-     * Inner class to track login attempts
+     * Removes entries whose window has ended so that idle keys do not stay in memory.
      */
-    private static class LoginAttempt {
-        private int attemptCount;
-        private final LocalDateTime firstAttemptTime;
-        
-        public LoginAttempt(int count) {
-            this.attemptCount = count;
-            this.firstAttemptTime = LocalDateTime.now();
+    @Scheduled(initialDelayString = "${auth.login-attempts.cleanup-interval:PT1M}",
+            fixedDelayString = "${auth.login-attempts.cleanup-interval:PT1M}")
+    public void removeExpiredAttempts() {
+        Instant now = clock.instant();
+        int removed = ipAttempts.removeExpired(now) + usernameAttempts.removeExpired(now);
+        if (removed > 0) {
+            log.debug("Removed {} expired login attempt entries", removed);
         }
-        
-        public void incrementAttempt() {
-            this.attemptCount++;
+    }
+
+    /**
+     * Counter key for a username: trimmed and lower-cased with {@link Locale#ROOT}.
+     */
+    static String usernameKey(String username) {
+        return username == null ? "" : username.trim().toLowerCase(Locale.ROOT);
+    }
+
+    int trackedIpCount() {
+        return ipAttempts.size();
+    }
+
+    int trackedUsernameCount() {
+        return usernameAttempts.size();
+    }
+
+    /**
+     * Immutable snapshot of failures for one key; replaced on every update.
+     */
+    private record LoginAttempt(int attemptCount, Instant firstAttemptTime) {
+
+        boolean isExpired(Instant now) {
+            return now.isAfter(firstAttemptTime.plus(BLOCK_DURATION));
         }
-        
-        public int getAttemptCount() {
-            return attemptCount;
+
+        boolean isBlocked(Instant now) {
+            return attemptCount >= MAX_ATTEMPTS && !isExpired(now);
         }
-        
-        public LocalDateTime getFirstAttemptTime() {
-            return firstAttemptTime;
+    }
+
+    /**
+     * Bounded attempt table. All access is synchronized on the table; login traffic is
+     * low enough that a single lock keeps the size bound and eviction rules simple and exact.
+     */
+    private static final class AttemptTable {
+        private final String label;
+        private final int maxKeys;
+        private final Map<String, LoginAttempt> attempts = new HashMap<>();
+
+        AttemptTable(String label, int maxKeys) {
+            this.label = label;
+            this.maxKeys = maxKeys;
         }
-        
-        public boolean isExpired() {
-            return LocalDateTime.now().isAfter(
-                firstAttemptTime.plusMinutes(BLOCK_DURATION_MINUTES)
-            );
+
+        synchronized boolean isBlocked(String key, Instant now) {
+            return find(key, now).map(attempt -> attempt.isBlocked(now)).orElse(false);
+        }
+
+        synchronized Optional<LoginAttempt> find(String key, Instant now) {
+            LoginAttempt attempt = attempts.get(key);
+            if (attempt == null) {
+                return Optional.empty();
+            }
+            if (attempt.isExpired(now)) {
+                attempts.remove(key);
+                return Optional.empty();
+            }
+            return Optional.of(attempt);
+        }
+
+        synchronized int recordFailure(String key, Instant now) {
+            LoginAttempt current = find(key, now).orElse(null);
+            if (current != null) {
+                LoginAttempt updated = new LoginAttempt(current.attemptCount() + 1, current.firstAttemptTime());
+                attempts.put(key, updated);
+                return updated.attemptCount();
+            }
+            if (attempts.size() >= maxKeys && !makeRoom(now)) {
+                // Every tracked key is currently blocked. Keep those blocks rather than
+                // dropping one; the new key is not tracked until space frees up.
+                log.warn("Login attempt table for {} is full of active blocks; not tracking a new key", label);
+                return 1;
+            }
+            attempts.put(key, new LoginAttempt(1, now));
+            return 1;
+        }
+
+        synchronized void remove(String key) {
+            attempts.remove(key);
+        }
+
+        synchronized int removeExpired(Instant now) {
+            int before = attempts.size();
+            attempts.values().removeIf(attempt -> attempt.isExpired(now));
+            return before - attempts.size();
+        }
+
+        synchronized int size() {
+            return attempts.size();
+        }
+
+        /**
+         * Frees one slot: drops expired entries first, otherwise evicts the unblocked entry
+         * closest to expiry. Blocked entries are never evicted.
+         */
+        private boolean makeRoom(Instant now) {
+            if (removeExpired(now) > 0) {
+                return true;
+            }
+            return attempts.entrySet().stream()
+                .filter(entry -> !entry.getValue().isBlocked(now))
+                .min(Comparator.comparing(entry -> entry.getValue().firstAttemptTime()))
+                .map(entry -> attempts.remove(entry.getKey()) != null)
+                .orElse(false);
         }
     }
 }

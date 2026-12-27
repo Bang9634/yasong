@@ -1,4 +1,4 @@
-import { formatFileSize } from '@/utils/fileUtils';
+import { downloadFile, formatFileSize } from '@/utils/fileUtils';
 import { Label } from '@/components/ui/label';
 import { getFullImageUrl } from '@/utils/api';
 import { FileText, Upload, X, Download, Paperclip } from 'lucide-react';
@@ -115,14 +115,19 @@ export function NoticeAttachmentFields({
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <a
-                    href={getFullImageUrl(attachment.fileUrl)}
-                    download={attachment.fileName}
+                  {/* 첨부파일은 다운로드 API로만 받을 수 있고, 숨김·임시 저장 공지는 관리 권한이 필요하다. */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadFile(getFullImageUrl(attachment.downloadUrl), attachment.fileName, { withAuth: true })
+                        .catch(() => alert('첨부파일을 내려받지 못했습니다.'));
+                    }}
                     className="p-2 text-[#2C2C2C]/60 hover:bg-[#2C2C2C]/10 hover:text-[#C84630] rounded transition-colors"
                     title="다운로드"
+                    aria-label={`${attachment.fileName} 다운로드`}
                   >
                     <Download className="w-4 h-4" />
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleDeleteAttachment(attachment.id)}

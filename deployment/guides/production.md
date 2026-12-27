@@ -20,6 +20,8 @@ Ubuntu/systemd 기반 JAR 배포의 상세 절차입니다. 셸 명령은 별도
 
 unit은 FILE_UPLOAD_DIR를 위 업로드 절대 경로로 지정합니다. 서버 .env의 FILE_UPLOAD_DIR로 변경할 수 있습니다. 공개 URL은 `/uploads/...`로 동일하고 기존 파일/DB URL을 이동·수정할 필요는 없습니다. 로컬 개발 스크립트는 저장소 루트 uploads를 사용하므로 소스 디렉토리 backend와 구분합니다.
 
+공지·공모전 첨부파일은 FILE_UPLOAD_DIR 아래 `private/` 디렉토리에 저장되며 앱이 처음 저장할 때 만듭니다(unit의 `UMask=0027`로 750 권한). 같은 업로드 디렉토리 안에 있으므로 업로드 백업 대상에 그대로 포함하고 소유자는 앱 계정으로 유지합니다. 이전 첨부파일은 기존 위치에 그대로 둡니다. 첨부파일은 앱의 다운로드 API로만 제공되고 앱의 `/uploads/` 핸들러는 첨부파일에 404를 응답하므로, Nginx는 `/uploads/`를 [템플릿](../nginx/yasongmuseum.conf)처럼 앱으로 프록시해야 하며 업로드 디렉토리를 `root`/`alias`로 직접 제공하면 안 됩니다. 이 변경 이전 버전의 JAR로 되돌리면 `/uploads/` 경로로 첨부파일이 다시 제공됩니다.
+
 서버에는 JDK 21, Python 3, OpenSSH/SFTP, util-linux(flock), coreutils가 필요합니다. Nginx와 TLS 인증서는 실제 서비스 도메인에 맞춰 준비합니다. 저장소의 Nginx 템플릿을 그대로 덮어쓰지 말고 대조합니다. 서버에서는 npm이나 Maven 빌드를 실행하지 않습니다.
 
 기존 `.env`에 `JWT_SECRET`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`가 있어야 합니다. 최초 설정에만 [백엔드 환경변수 예시](../../backend/.env.example)를 참고하고 비밀값은 서버에서 입력합니다. 기존 키와 환경파일은 유지합니다. 기본 upstream 포트는 8080이며, `SERVER_PORT`를 변경하면 Nginx와 배포 검사 주소도 함께 조정해야 합니다. systemd 환경파일에는 `export`를 쓰지 않고 `KEY=value` 형식을 사용합니다. 값은 로그나 Git에 출력하지 않습니다.
@@ -334,6 +336,43 @@ sudo RESTORE_AGE_IDENTITY_FILE=/root/<개인키 파일> /usr/local/lib/yasong-ar
 
 백업에는 사용자 계정(이메일·비밀번호 해시), 로그인 기록(IP), 비공개 첨부 등 개인정보가 포함됩니다. 공개 Issue·PR·채팅에 백업 파일, 경로별 실제 값, 자격증명을 첨부하지 않습니다. 체크섬은 손상 확인용이며 같은 위치에 있으므로 의도적 변조를 막지 못합니다. 외부 보관본의 변조·삭제 방지는 저장소의 삭제 보호·버전 관리 기능으로 보완합니다.
 
+## 애플리케이션 로그와 보존
+
+앱은 Spring Boot 기본 Logback 하나만 사용하며 콘솔(표준 출력)에만 기록합니다. `logging.file.*`를 설정하지 않으므로 로그 파일을 직접 만들거나 회전하지 않고, systemd unit의 `StandardOutput=journal`/`StandardError=journal`에 따라 journald에 저장됩니다. `/home/yasong-art-gallery/logs`는 JVM heap dump 경로로만 쓰입니다. `prod` 프로필의 기본 수준은 root `WARN`, 애플리케이션 패키지 `INFO`입니다.
+
+각 로그 줄에는 `[요청 ID]`가 붙고, 같은 값이 응답의 `X-Request-Id` 헤더로 반환됩니다. 요청에 영문·숫자·`.`·`_`·`-`로 이루어진 8~64자의 `X-Request-Id`가 있으면 그 값을 쓰고, 없거나 형식이 다르면 새로 생성합니다. 오류 문의를 받으면 브라우저 개발자 도구에서 확인한 헤더 값으로 해당 요청의 로그를 찾습니다.
+
+```bash
+sudo journalctl -u yasong-art-gallery.service --since "1 hour ago" --grep '<요청 ID>' --no-pager
+```
+
+Nginx access log와 연결하려면 앱으로 프록시하는 각 `location`에 `proxy_set_header X-Request-Id $request_id;`를 추가하고 `log_format`에 `$request_id`를 넣을 수 있습니다. 이 설정은 선택 사항이며 저장소의 Nginx 템플릿에는 포함하지 않았습니다.
+
+기록 범위는 다음과 같습니다.
+
+- 일반 작업 로그는 사용자·리소스의 숫자 ID, 역할, 건수 위주로 남깁니다. 아이디·이메일·클라이언트 주소·원본 파일명·텍스트 설정 값은 `INFO` 이상에 기록하지 않습니다.
+- 관리자 감사 로그(권한 변경, 계정 삭제, 마지막 관리자 제거 거부)는 행위자 아이디(`actor`)와 대상 ID·역할을 기록합니다.
+- 로그인 시도 제한이 시작되는 순간에만 `WARN` `Login block started` 한 줄을 남깁니다. 차단 종류(`key=ip`/`key=username`), 그 시도를 보낸 클라이언트 주소(`request.getRemoteAddr()`), 차단 시간이 포함되며 아이디는 포함하지 않습니다. 차단 중에 거부된 시도는 다시 기록하지 않습니다.
+- 로그인 성공·실패의 아이디·클라이언트 주소·브라우저 정보는 애플리케이션 로그가 아니라 DB의 `login_logs` 테이블에 저장됩니다. 앱은 이 테이블을 자동으로 정리하지 않으므로 보존 기간은 운영 정책으로 정하고 DB 관리자가 정리합니다.
+- 예상하지 못한 서버 오류(500)는 진단을 위해 예외 stack trace를 `ERROR`로 기록합니다. 예외 메시지에 입력값 일부가 포함될 수 있으므로 journal 열람 권한을 제한합니다.
+
+journal은 root와 `adm`·`systemd-journal` 그룹만 읽을 수 있습니다. 앱 실행 계정과 배포 계정을 이 그룹에 추가하지 않습니다. heap dump(`logs/heapdump.hprof`)에는 메모리의 개인정보와 비밀값이 포함될 수 있고 자동 회전되지 않습니다. 같은 이름의 파일이 있으면 JVM이 새 dump를 쓰지 않으므로, 분석 후 안전하게 옮기거나 삭제합니다.
+
+journald의 보존 용량·기간은 서버 전체 설정입니다. 기본값은 저장 위치 파일시스템 크기의 일부(최대 4G)까지 보존하며 기간 제한이 없습니다. 보존 정책을 명시하려면 서버 관리자가 drop-in을 추가합니다. 아래 값은 예시이며 디스크 여유와 운영 정책에 맞게 정합니다. 이 저장소의 배포 스크립트는 journald 설정을 변경하지 않으므로 실제 서버 적용 여부는 서버에서 확인해야 합니다.
+
+```ini
+# /etc/systemd/journald.conf.d/retention.conf
+[Journal]
+Storage=persistent
+SystemMaxUse=1G
+MaxRetentionSec=90day
+```
+
+```bash
+sudo systemctl restart systemd-journald
+systemd-analyze cat-config systemd/journald.conf
+journalctl --disk-usage
+```
 ## 수동 복구
 
 현재 symlink를 확인하고, releases에서 검증된 이전 JAR를 선택하여 같은 배포 스크립트로 배포할 수 있습니다. 기존 releases의 커밋 SHA 또는 커밋SHA-runID-attempt를 release ID로 사용합니다. 자동 복구 실패, unit 변경, .env 변경은 관리자 확인이 필요하며, JAR 복구가 설정이나 DB를 되돌리지는 않습니다.

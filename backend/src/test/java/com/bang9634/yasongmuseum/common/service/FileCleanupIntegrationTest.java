@@ -92,6 +92,7 @@ class FileCleanupIntegrationTest {
             status.setRollbackOnly();
         });
 
+        assertEquals(List.of(), files(AttachmentStorage.CONTEST_DIRECTORY));
         assertEquals(List.of(), files("contests"));
     }
 

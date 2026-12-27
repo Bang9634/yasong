@@ -37,7 +37,6 @@ public class AuthService {
     private final LoginAttemptService loginAttemptService;
 
     public AuthResponse signup(SignupRequest request) {
-        log.info("Attempting to sign up user: {}", request.getUsername());
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new DuplicateEmailException("이미 사용 중인 이메일입니다.");
         }
@@ -54,7 +53,7 @@ public class AuthService {
 
         User savedUser = userRepository.save(user);
 
-        log.info("User signed up successfully: {}", savedUser.getUsername());
+        log.info("User signed up: id={}", savedUser.getId());
         return AuthResponse.builder()
                 .id(savedUser.getId())
                 .username(savedUser.getUsername())
@@ -73,7 +72,7 @@ public class AuthService {
         // Check if IP is blocked
         if (loginAttemptService.isIpBlocked(ipAddress)) {
             int remainingTime = loginAttemptService.getRemainingBlockTime(ipAddress, true);
-            log.warn("Login blocked - too many attempts from IP: {}", ipAddress);
+            log.warn("Login blocked: too many attempts from one client address");
             throw new TooManyLoginAttemptsException(
                 String.format("너무 많은 로그인 시도로 인해 차단되었습니다. %d분 후 다시 시도해주세요.", remainingTime),
                 remainingTime
@@ -83,7 +82,7 @@ public class AuthService {
         // Check if username is blocked
         if (loginAttemptService.isUsernameBlocked(username)) {
             int remainingTime = loginAttemptService.getRemainingBlockTime(username, false);
-            log.warn("Login blocked - too many attempts for username: {}", username);
+            log.warn("Login blocked: too many attempts for one account name");
             throw new TooManyLoginAttemptsException(
                 String.format("해당 계정은 너무 많은 로그인 시도로 인해 일시적으로 차단되었습니다. %d분 후 다시 시도해주세요.", remainingTime),
                 remainingTime
@@ -91,7 +90,6 @@ public class AuthService {
         }
         
         try {
-            log.info("Attempting to log in user: {} from IP: {}", username, ipAddress);
             User user = userRepository.findByUsername(username)
                     .orElseThrow(() -> {
                         return new UserNotFoundException("사용자를 찾을 수 없습니다.");
@@ -113,7 +111,7 @@ public class AuthService {
                 user.getTokenVersion()
             );
             
-            log.info("User logged in successfully: {}", user.getUsername());
+            log.info("User logged in: id={}", user.getId());
             return AuthResponse.builder()
                     .id(user.getId())
                     .email(user.getEmail())

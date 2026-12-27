@@ -8,7 +8,15 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 class LoginAttemptServiceTest {
 
@@ -22,6 +30,65 @@ class LoginAttemptServiceTest {
         for (int i = 0; i < times; i++) {
             service.loginFailed(ip, username);
         }
+    }
+
+    private static List<String> blockEvents(Runnable action) {
+        Logger logger = (Logger) LoggerFactory.getLogger(LoginAttemptService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            logger.detachAppender(appender);
+        }
+        return appender.list.stream()
+            .filter(event -> event.getLevel() == Level.WARN)
+            .map(ILoggingEvent::getFormattedMessage)
+            .filter(message -> message.startsWith("Login block started"))
+            .toList();
+    }
+
+    @Test
+    void addressBlockIsLoggedOnceWithAddressAndWithoutAccountName() {
+        LoginAttemptService service = service(100);
+
+        List<String> events = blockEvents(() -> {
+            for (int i = 0; i < 8; i++) {
+                service.loginFailed("198.51.100.7", "secret-account-" + i);
+            }
+        });
+
+        assertEquals(List.of("Login block started: key=ip clientAddress=198.51.100.7 durationMinutes=15"), events);
+    }
+
+    @Test
+    void accountBlockIsLoggedOnceWithTriggeringAddressAndWithoutAccountName() {
+        LoginAttemptService service = service(100);
+
+        List<String> events = blockEvents(() -> {
+            for (int i = 0; i < 8; i++) {
+                service.loginFailed("198.51.100." + i, "Secret-Account");
+            }
+        });
+
+        assertEquals(List.of("Login block started: key=username clientAddress=198.51.100.4 durationMinutes=15"), events);
+        events.forEach(message -> assertFalse(message.toLowerCase().contains("secret-account"), message));
+    }
+
+    @Test
+    void aNewBlockAfterExpiryIsLoggedAgain() {
+        LoginAttemptService service = service(100);
+
+        List<String> events = blockEvents(() -> {
+            fail(service, "198.51.100.8", "a", 1);
+            fail(service, "198.51.100.8", "b", 4);
+            clock.advance(LoginAttemptService.BLOCK_DURATION.plusSeconds(1));
+            fail(service, "198.51.100.8", "c", 1);
+            fail(service, "198.51.100.8", "d", 4);
+        });
+
+        assertEquals(2, events.size(), events.toString());
     }
 
     @Test

@@ -7,7 +7,6 @@ export { noticeAPI } from './notice.api';
 export { exhibitionAPI } from './exhibition.api';
 export { websiteAPI } from './website.api';
 export { collectionAPI } from './collection.api';
-export { souvenirAPI } from './souvenir.api';
 export { contestAPI } from './contest.api';
 export { legalAPI } from './legal.api';
 export { analyticsAPI } from './analytics.api';

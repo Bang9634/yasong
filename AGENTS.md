@@ -21,6 +21,7 @@ Run these commands from the repository root unless stated otherwise:
 - Backend development: `./scripts/dev-backend.sh`.
 - Frontend development: run `npm ci` and `npm run dev` in `frontend/`.
 - Integrated build, tests, and package verification: `./scripts/build.sh`.
+- Backend tests against a disposable MySQL container (Docker required, no developer DB): `./scripts/test-backend.sh` (extra arguments go to Maven, e.g. `-Dtest=...`).
 - Run the built application: `./scripts/run-local.sh`.
 - Development uses frontend port 5173 and backend port 8080 by default; the integrated JAR serves both on port 8080.
 - Local backend helpers read the ignored `backend/src/main/resources/application-local.properties` as external Spring configuration. They do not automatically load a root or backend `.env` file.
@@ -44,8 +45,8 @@ Run these commands from the repository root unless stated otherwise:
 ## Validation
 
 - Match verification to the change and add focused regression tests for behavioral/security fixes. Avoid unrelated test expansion for documentation-only changes.
-- Backend changes: run relevant Maven tests; use `./scripts/build.sh` when the integrated application or packaging is affected. Context/integration tests currently need MySQL and appropriate test configuration.
-- Frontend changes: run `python3 scripts/check-frontend-imports.py` from the repository root, then `npm run build` in `frontend/`. Do not assume lint, typecheck, or frontend test scripts exist; inspect `package.json` first.
+- Backend changes: run relevant tests with `./scripts/test-backend.sh`, which runs `./mvnw -B test` with the CI environment against a throwaway MySQL container and removes it afterwards; use `./scripts/build.sh` when the integrated application or packaging is affected. A plain `./mvnw test` without the CI variables loads the default `local` profile, so Spring context tests use the developer DB from `application-local.properties` and the flag-gated integration tests are skipped.
+- Frontend changes: run `python3 scripts/check-frontend-imports.py` from the repository root, then `npm test` (Vitest) and `npm run build` in `frontend/`. Do not assume lint or typecheck scripts exist; inspect `package.json` first.
 - Deployment/shell changes: run syntax checks and the relevant Python tests. The full suite is `python3 -m unittest discover -s tests -v`; deployment tests target Linux and require tools such as `flock`, so use a disposable Linux environment or CI when necessary.
 - CI supplies disposable MySQL and ephemeral test credentials. A passing CI run does not prove that the production deployment or production configuration is correct.
 - Report checks actually run, their results, and any limitations. Do not report unexecuted checks as passing.

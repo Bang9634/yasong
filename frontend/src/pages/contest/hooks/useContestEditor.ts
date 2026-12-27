@@ -2,6 +2,7 @@ import { useContestAttachments } from './useContestAttachments';
 import { useState } from 'react';
 import { contestAPI } from '@/utils/api';
 import { resizeImage } from '@/utils/imageUtils';
+import { normalizeExternalUrl } from '@/utils/externalUrl';
 
 interface ContestFormData {
   title: string;
@@ -178,19 +179,7 @@ export function useContestEditor(id: string | undefined, onDone: () => void) {
 
     try {
       // URL 정규화: http:// 또는 https://가 없으면 추가
-      let normalizedUrl = formData.announcementUrl.trim();
-      if (
-        normalizedUrl &&
-        !normalizedUrl.startsWith('http://') &&
-        !normalizedUrl.startsWith('https://')
-      ) {
-        // localhost의 경우 http://, 그 외에는 https:// 추가
-        if (normalizedUrl.startsWith('localhost') || normalizedUrl.startsWith('127.0.0.1')) {
-          normalizedUrl = 'http://' + normalizedUrl;
-        } else {
-          normalizedUrl = 'https://' + normalizedUrl;
-        }
-      }
+      const normalizedUrl = normalizeExternalUrl(formData.announcementUrl);
 
       const requestData = {
         ...formData,

@@ -12,6 +12,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
 import com.bang9634.yasongmuseum.common.exception.ResourceNotFoundException;
+import com.bang9634.yasongmuseum.common.service.AttachmentStorage;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.common.service.UploadContentInspector;
 import com.bang9634.yasongmuseum.contest.dto.ContestAttachmentResponse;
@@ -148,13 +149,13 @@ public class ContestService {
      */
     @Transactional
     public ContestAttachmentResponse uploadAttachment(Long contestId, MultipartFile file) {
-        log.info("Uploading attachment to contest ID: {}, filename: {}", contestId, file.getOriginalFilename());
+        log.debug("Uploading attachment to contest ID: {}", contestId);
         
         Contest contest = contestRepository.findById(contestId)
                 .orElseThrow(() -> new ResourceNotFoundException("공모전을 찾을 수 없습니다."));
 
         // Save file with document validation (PDF, DOC, HWP, etc.)
-        String fileUrl = fileOperations.storeDocument(file, "contests", "contest-attachment-");
+        String fileUrl = fileOperations.storeDocument(file, AttachmentStorage.CONTEST_DIRECTORY, AttachmentStorage.CONTEST_PREFIX);
 
         // Create attachment entity
         ContestAttachment attachment = ContestAttachment.builder()
@@ -166,8 +167,7 @@ public class ContestService {
                 .build();
 
         ContestAttachment savedAttachment = contestAttachmentRepository.save(attachment);
-        log.info("Attachment uploaded successfully: id={}, filename={}", 
-                 savedAttachment.getId(), savedAttachment.getFileName());
+        log.info("Attachment uploaded successfully: id={}", savedAttachment.getId());
 
         return ContestAttachmentResponse.from(savedAttachment);
     }

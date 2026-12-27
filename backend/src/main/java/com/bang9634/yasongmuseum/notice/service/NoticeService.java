@@ -3,6 +3,7 @@ package com.bang9634.yasongmuseum.notice.service;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -11,15 +12,19 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.bang9634.yasongmuseum.common.dto.PagedResponse;
+import com.bang9634.yasongmuseum.common.service.AttachmentStorage;
 import com.bang9634.yasongmuseum.common.service.FileStorageService;
 import com.bang9634.yasongmuseum.common.service.TransactionalFileOperations;
 import com.bang9634.yasongmuseum.common.service.UploadContentInspector;
 import com.bang9634.yasongmuseum.notice.dto.CreateNoticeRequest;
 import com.bang9634.yasongmuseum.notice.dto.NoticeAttachmentResponse;
+import com.bang9634.yasongmuseum.notice.dto.NoticeNavigationItem;
+import com.bang9634.yasongmuseum.notice.dto.NoticeNavigationResponse;
 import com.bang9634.yasongmuseum.notice.dto.NoticeResponse;
 import com.bang9634.yasongmuseum.notice.dto.UpdateNoticeRequest;
 import com.bang9634.yasongmuseum.notice.entity.Notice;
 import com.bang9634.yasongmuseum.notice.entity.NoticeAttachment;
+import com.bang9634.yasongmuseum.notice.entity.NoticeStatus;
 import com.bang9634.yasongmuseum.notice.exception.NoticeAlreadyDeletedException;
 import com.bang9634.yasongmuseum.notice.exception.NoticeNotFoundException;
 import com.bang9634.yasongmuseum.notice.repository.NoticeAttachmentRepository;
@@ -66,6 +71,27 @@ public class NoticeService {
         return NoticeResponse.from(notice);
     }
 
+    /**
+     * Find the notices listed directly before and after a visible notice in the public
+     * list order. Unknown, deleted or unpublished notices are reported as not found,
+     * exactly like {@link #getVisibleNoticeById(Long)}. Does not change the view count.
+     */
+    public NoticeNavigationResponse getVisibleNoticeNavigation(Long id) {
+        Notice current = noticeRepository.findVisibleNoticeById(id)
+                .orElseThrow(() -> new NoticeNotFoundException("게시글을 찾을 수 없습니다.") );
+
+        boolean pinned = Boolean.TRUE.equals(current.getIsPinned());
+        NoticeNavigationItem next = first(noticeRepository.findVisibleListedBefore(
+                pinned, current.getCreatedAt(), current.getId(), Limit.of(1)));
+        NoticeNavigationItem previous = first(noticeRepository.findVisibleListedAfter(
+                pinned, current.getCreatedAt(), current.getId(), Limit.of(1)));
+        return new NoticeNavigationResponse(previous, next);
+    }
+
+    private static NoticeNavigationItem first(List<NoticeNavigationItem> items) {
+        return items.isEmpty() ? null : items.get(0);
+    }
+
     public List<NoticeResponse> getAllNotices() {
         log.info("Fetching all notices (admin)");
         return noticeRepository.findAllNotDeleted().stream()
@@ -87,7 +113,7 @@ public class NoticeService {
 
     @Transactional
     public NoticeResponse createNotice(CreateNoticeRequest request, String username) {
-        log.info("Creating notice {} by user: {}", request.getTitle(), username);
+        log.debug("Creating notice");
 
         User author = userRepository.findByUsername(username)
             .orElseThrow(() -> new UserNotFoundException("사용자를 찾을 수 없습니다."));
@@ -96,8 +122,8 @@ public class NoticeService {
                 .title(request.getTitle())
                 .content(request.getContent())
                 .category(request.getCategory())
-                .isPinned(request.getIsPinned())
-                .status(request.getStatus())
+                .isPinned(request.getIsPinned() != null ? request.getIsPinned() : false)
+                .status(request.getStatus() != null ? request.getStatus() : NoticeStatus.PUBLISHED)
                 .author(author)
                 .viewCount(0)
                 .build();
@@ -116,8 +142,13 @@ public class NoticeService {
         notice.setTitle(request.getTitle());
         notice.setContent(request.getContent());
         notice.setCategory(request.getCategory());
-        notice.setIsPinned(request.getIsPinned());
-        notice.setStatus(request.getStatus());
+        // Optional fields: omitted or null keeps the current value.
+        if (request.getIsPinned() != null) {
+            notice.setIsPinned(request.getIsPinned());
+        }
+        if (request.getStatus() != null) {
+            notice.setStatus(request.getStatus());
+        }
 
         Notice updatedNotice = noticeRepository.save(notice);
         log.info("Notice updated successfully: {}", updatedNotice.getId());
@@ -149,7 +180,7 @@ public class NoticeService {
      */
     @Transactional
     public String uploadContentImage(MultipartFile file) {
-        log.info("Uploading content image: {}", file.getOriginalFilename());
+        log.debug("Uploading notice content image");
         
         // Use saveFile (image validation only)
         String imageUrl = fileStorageService.saveFile(file, "notice_content", "notice-content-");
@@ -169,7 +200,7 @@ public class NoticeService {
                 .orElseThrow(() -> new NoticeNotFoundException("게시글을 찾을 수 없습니다."));
 
         // Save file with document validation
-        String fileUrl = fileOperations.storeDocument(file, "notices", "notice-attachment-");
+        String fileUrl = fileOperations.storeDocument(file, AttachmentStorage.NOTICE_DIRECTORY, AttachmentStorage.NOTICE_PREFIX);
 
         // Create attachment entity
         NoticeAttachment attachment = NoticeAttachment.builder()

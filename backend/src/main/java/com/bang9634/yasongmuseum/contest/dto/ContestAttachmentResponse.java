@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
  * Provides client-friendly representation of contest attachments
  * 
  * Design Notes:
- * - Includes both fileUrl (storage path) and downloadUrl (API endpoint)
+ * - Exposes only downloadUrl (API endpoint); the storage reference stays on the server
  * - Provides formatted file size for UI display
  * - Immutable after construction (no setters used in business logic)
  * 
@@ -39,12 +39,6 @@ public class ContestAttachmentResponse {
      * Original filename as uploaded
      */
     private String fileName;
-    
-    /**
-     * Server-side storage URL
-     * Format: /uploads/contests/{uuid}.{extension}
-     */
-    private String fileUrl;
     
     /**
      * API endpoint for downloading with original filename
@@ -78,7 +72,6 @@ public class ContestAttachmentResponse {
         return ContestAttachmentResponse.builder()
                 .id(attachment.getId())
                 .fileName(attachment.getFileName())
-                .fileUrl(attachment.getFileUrl())
                 .downloadUrl("/api/files/contest-attachments/" + attachment.getId())
                 .fileSize(attachment.getFileSize())
                 .contentType(attachment.getContentType())

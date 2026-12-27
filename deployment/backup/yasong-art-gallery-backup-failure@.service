@@ -1,0 +1,11 @@
+# Example failure hook started by OnFailure= of the backup unit; %i is the failed unit name.
+# The default only writes an error-priority journal entry. Replace ExecStart with the channel the
+# operator actually monitors (for example a local MTA or a webhook script that reads its URL from
+# a root-only file). Do not include backup contents or credentials in the notification.
+[Unit]
+Description=Report failure of %i
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p user.err -t yasong-backup "Backup unit %i failed; see: journalctl -u %i -n 100"
+# ExecStart=/bin/sh -c 'journalctl -u "$1" -n 50 --no-pager | mail -s "[yasong] backup failed" root' _ %i

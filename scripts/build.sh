@@ -14,6 +14,7 @@ export VITE_API_BASE_URL=""
 (
     cd "$ROOT/frontend"
     npm ci --no-audit --no-fund
+    npm test
     npm run build
 )
 (

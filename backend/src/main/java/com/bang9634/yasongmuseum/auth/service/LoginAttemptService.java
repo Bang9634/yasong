@@ -77,15 +77,30 @@ public class LoginAttemptService {
     }
 
     /**
-     * Record a failed login attempt
+     * Record a failed login attempt.
+     *
+     * @param ipAddress client address as resolved by the servlet container ({@code request.getRemoteAddr()})
      */
     public void loginFailed(String ipAddress, String username) {
         Instant now = clock.instant();
         int ipCount = ipAttempts.recordFailure(ipAddress, now);
         int usernameCount = usernameAttempts.recordFailure(usernameKey(username), now);
 
-        // Client address and account name are kept in the login log table, not in the application log.
+        // Account names stay out of the application log; the login log table records them.
         log.info("Failed login attempt: addressAttempts={}, accountAttempts={}", ipCount, usernameCount);
+        // One event per block, written when a key reaches the limit, so operators can see where
+        // repeated failures come from. Rejected attempts during the block are not logged again.
+        if (ipCount == MAX_ATTEMPTS) {
+            logBlockStarted("ip", ipAddress);
+        }
+        if (usernameCount == MAX_ATTEMPTS) {
+            logBlockStarted("username", ipAddress);
+        }
+    }
+
+    private static void logBlockStarted(String kind, String clientAddress) {
+        log.warn("Login block started: key={} clientAddress={} durationMinutes={}",
+            kind, clientAddress, BLOCK_DURATION.toMinutes());
     }
 
     /**

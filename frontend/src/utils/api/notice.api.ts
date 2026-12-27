@@ -1,5 +1,16 @@
 import { apiCall, API_BASE_URL, authorizedFetch } from './client';
 
+export interface NoticeNavigationItem {
+  id: number;
+  title: string;
+}
+
+/** next: 목록에서 바로 위(더 최근/고정) 글, previous: 바로 아래 글 */
+export interface NoticeNavigation {
+  previous: NoticeNavigationItem | null;
+  next: NoticeNavigationItem | null;
+}
+
 /**
  * 공지사항 API
  */
@@ -47,6 +58,16 @@ export const noticeAPI = {
    */
   getVisibleNoticeById: async (noticeId: string) => {
     return apiCall(`/api/notices/${noticeId}`, {
+      method: 'GET'
+    });
+  },
+
+  /**
+   * 공개 공지사항 기준 이전/다음 글 조회
+   * GET /api/notices/{noticeId}/navigation
+   */
+  getVisibleNoticeNavigation: async (noticeId: string): Promise<NoticeNavigation> => {
+    return apiCall(`/api/notices/${noticeId}/navigation`, {
       method: 'GET'
     });
   },
